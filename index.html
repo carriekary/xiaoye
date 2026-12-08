@@ -5187,12 +5187,14 @@
                 AppState.currentQuery = query;
                 let displayData = [];
                 if (isMobileView() && !query) {
+                    // 手機非搜尋態：日文由 rubyForSub 按需生成，中文必須照樣帶入，
+                    // 否則 .chinese-text 雖有節點但內容空白，看起來就像「雙語消失」。
                     displayData = AppState.processedSubtitles.map((sub, i) => ({
                         sub,
                         originalIndex: i,
                         isContext: false,
                         highlightJp: '',
-                        highlightZh: ''
+                        highlightZh: escapeHtml(sub.chinese || '')
                     }));
                 } else if (!query) {
                     displayData = AppState.processedSubtitles.map((sub, i) => ({ 
