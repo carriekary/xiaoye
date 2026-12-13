@@ -137,6 +137,7 @@
         .settings-slider .ss-on, .settings-slider .ss-off { display: none; }
         .settings-switch input:checked + .settings-slider { background: #4e9d6b; }
         .settings-switch input:checked + .settings-slider::before { transform: translateX(14px); }
+        .settings-switch input:disabled + .settings-slider { opacity: .45; cursor: not-allowed; }
         .settings-open-btn { border: 1px solid var(--gold, #c9a15f); background: #fff; color: var(--vermillion, #b02430);
           border-radius: 8px; padding: 6px 16px; cursor: pointer; font-size: 13px; font-weight: 700; transition: background .18s ease; }
         .settings-open-btn:hover { background: #f7efe0; }
@@ -1919,7 +1920,7 @@
             </div>
 
         <div class="mp-stage" id="mpStage">
-        <audio id="mpAudio" class="mp-audio" controls preload="metadata"></audio>
+        <audio id="mpAudio" class="mp-audio" controls preload="none"></audio>
         <div class="mp-ctl" id="mpCtl">
         <div class="mp-speeds">
         <button type="button" data-playrate="0.5">0.5×</button>
@@ -1929,7 +1930,7 @@
         <button type="button" data-playrate="1.5">1.5×</button>
         <button type="button" data-playrate="2">2×</button>
         </div>
-        <div class="mp-delay" id="mpDelayBox" title="音讯与字幕对齐用：向左拉＝字幕延后（声音比字幕慢，字幕会晚 N 秒亮）；向右拉＝字幕提前（声音比字幕快，字幕会早 N 秒亮）。可拖曳、按方向键，或用右边◀▶每次 1 秒微调，范围 ±1 秒 ～ ±1 分钟。"><span class="mp-delay-cap">🎵 音讯偏移</span><input type="range" class="mp-delay-range" id="mpDelaySel" min="-60" max="60" step="1" value="0" aria-label="音讯偏移（秒）：向左字幕延后，向右字幕提前" /><span class="mp-delay-val" id="mpDelayVal">不偏移</span><button type="button" class="mp-delay-nudge" id="mpDelayNudgeA" title="字幕延后 1 秒">◀</button><button type="button" class="mp-delay-nudge" id="mpDelayNudgeB" title="字幕提前 1 秒">▶</button><button type="button" class="mp-delay-reset" id="mpDelayReset" title="归零（不偏移）">↺</button></div>
+        <div class="mp-delay" id="mpDelayBox" title="音讯与字幕对齐用：向左拉＝字幕延后（声音比字幕慢，字幕会晚 N 秒亮）；向右拉＝字幕提前（声音比字幕快，字幕会早 N 秒亮）。可拖曳、按方向键，或用右边◀▶每次 1 秒微调，范围 ±1 秒 ～ ±2 分钟。"><span class="mp-delay-cap">🎵 音讯偏移</span><input type="range" class="mp-delay-range" id="mpDelaySel" min="-120" max="120" step="1" value="0" aria-label="音讯偏移（秒）：向左字幕延后，向右字幕提前" /><span class="mp-delay-val" id="mpDelayVal">不偏移</span><button type="button" class="mp-delay-nudge" id="mpDelayNudgeA" title="字幕延后 1 秒">◀</button><button type="button" class="mp-delay-nudge" id="mpDelayNudgeB" title="字幕提前 1 秒">▶</button><button type="button" class="mp-delay-reset" id="mpDelayReset" title="归零（不偏移）">↺</button></div>
         </div>
         <div class="mp-status" id="mpStatus"></div>
         </div>
@@ -2047,19 +2048,113 @@
         function isMobileView() { return !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches); }
         // 音訊「實際正在播」：以播放器 paused/ended 為準（MP.started 一旦播放就整段為真、暫停也不复位，不適合當釋放依據）
         function isAudioPlaying() { var v = document.getElementById('mpAudio'); return !!(v && v.src && !v.paused && !v.ended); }
+        // ================= 手機版「字幕＋劇集」注音保護 =================
+        // 實測：2000 行字幕＋劇集 m3u8 時，一開注音 JS 堆就衝到 220MB 以上（字典＋可見行 ruby DOM），
+        // 再加 iOS 原生 HLS 緩衝，iPhone Safari 會直接丟掉分頁顯示「無法開啟網頁」。
+        // 因此在手機上：只要「字幕已載入」且「劇集／音檔已載入」，注音強制關閉且不能再開；大屏不受限。
+        function hasLoadedMedia() {
+          var v = document.getElementById('mpAudio');
+          // 不讀 currentSrc：stopPlayback() 後它還會短暫留著舊 blob，害開關被誤鎖
+          var domSrc = v && v.getAttribute('src');
+          var mpSrc = (typeof MP !== 'undefined' && MP && MP.src) || '';
+          return !!(domSrc || mpSrc);
+        }
+        function furiganaBlockedByMedia() {
+          return !!(isMobileView() && AppState.processedSubtitles && AppState.processedSubtitles.length && hasLoadedMedia());
+        }
+        // 強制關閉注音並釋放字典；回傳true代表「這次真的關掉了」。showHint 用來在使用者嘗試開啟時說明原因。
+        function enforceFuriganaMediaGuard(showHint) {
+          var blocked = furiganaBlockedByMedia();
+          var sf = document.getElementById('swFurigana');
+          if (sf) {
+            sf.disabled = blocked;
+            sf.title = blocked ? '手机播放字幕＋剧集时不能开启假名注音（避免网页被系统回收）' : '';
+            var sl = sf.nextElementSibling;
+            if (sl && sl.classList && sl.classList.contains('settings-slider')) sl.title = sf.title;
+            if (blocked) sf.checked = false;
+          }
+          if (!blocked) return false;
+          if (AppState.furiganaEnabled) {
+            AppState.furiganaEnabled = false;
+            document.body.classList.add('hide-furigana');
+            var fg = document.getElementById('furiganaBtn');
+            if (fg) fg.textContent = '显示注音';
+            try { releaseKuroMobile(); } catch (e) { }
+            try { scheduleSessionSave(false); } catch (e) { }
+            if (showHint) showGlobalStatus('手机播放字幕＋剧集时已自动关闭假名注音，避免网页被系统回收。', 4000);
+          }
+          return true;
+        }
         var kuroGen = 0;   // 斷詞器釋放世代：手機播放中釋放時 +1，讓「釋放前已在載入」的那次完成後作廢，不會又把字典留回記憶體
         // 手機播放中釋放斷詞器：kuromoji 字典 trie＋連線矩陣常駐數十 MB，與音訊緩衝疊加會把分頁記憶體擠爆→被系統殺掉重載（跳回首頁）。
-        // 播放時先釋放、暫停後按需重建；注音在播放期間暫時退化為純文字，暫停即恢復。大屏不呼叫此函式。
-        function releaseKuroMobile() { kuroGen++; kuro = null; isKuroshiroReady = false; releaseLoanwordsMobile(); }
-        // 暫停後「延遲一點」再重建：單句練習會快速 play/pause 交替，若每次暫停都立刻重載字典會反复抖動。
-        // 1.2s 內又開始播就取消重建；只有真正停下來的暫停才重建斷詞器、恢復可見行注音。
+        // 播放時先釋放；暫停「不立刻」重建（見下方 scheduleKuroRebuildMobile），避免 play/pause 交替時 2MB↔41MB 反覆震盪把 iOS WebContent 擠爆。
+        var _kuroRebuildPending = false;   // 暫停後標記「待重建」，但不在暫停當下花 40MB 重建字典
+        function releaseKuroMobile() { kuroGen++; kuro = null; isKuroshiroReady = false; _kuroRebuildPending = false; releaseLoanwordsMobile(); }
+        // 暫停/播完/回前台時「只標記、不重建」：單句練習常快速 play/pause 交替，
+        // 若每次暫停都重載 40MB 字典，舊字典尚未回收又灌一份進來，瞬間峰值最容易讓 Safari 顯示「無法開啟頁面」。
+        // 真正重建留到使用者「實際滾動字幕／點句」時才做（見 maybeRebuildKuroOnDemand）；
+        // 暫停時畫面上已生成的注音 DOM 不會被清掉，所以目前看到的注音仍在，只是新捲到的行要等重建。
         var _kuroRebuildTimer = 0;
         var _pageLeaving = false;
+        // ================= 手機版「字幕＋劇集」低記憶體模式 =================
+        // 關掉注音只省下約 40MB 字典，仍會「無法開啟網頁」，因為劇集其實是 1920x1040 的影片 HLS：
+        // iPhone Safari 用系統原生播放器（無 MSE），影片片段的緩衝由 Safari 自己決定，網頁管不到。
+        // 能做的是把「網頁這一側」壓到最低，把記憶體餘額全部留給播放器：
+        //   ① 字幕 DOM 視窗從 60/30/50 行縮到 16/12/16 行（節點數少七成以上）
+        //   ② 丟掉整劇預生成的 rubyHtml 字串（桌面工作階段帶過來的）
+        //   ③ 播放期間不寫 IndexedDB（2000 行字幕的結構化複製會在緩衝最吃緊時再申請一塊記憶體）
+        // 停止播放後全部還原，功能不受影響。
+        var _mediaLowMem = false;
+        var _subKeepNormal = { above: 60, below: 30, chunk: 50 };
+        function enterMediaLowMemMode() {
+            if (!furiganaBlockedByMedia()) return;
+            var first = !_mediaLowMem;
+            if (first) {
+                _subKeepNormal = {
+                    above: (typeof SUB_KEEP_ABOVE !== 'undefined' ? SUB_KEEP_ABOVE : 60),
+                    below: (typeof SUB_KEEP_BELOW !== 'undefined' ? SUB_KEEP_BELOW : 30),
+                    chunk: (typeof SUB_CHUNK !== 'undefined' ? SUB_CHUNK : 50)
+                };
+            }
+            _mediaLowMem = true;
+            if (typeof SUB_KEEP_ABOVE !== 'undefined') SUB_KEEP_ABOVE = 16;
+            if (typeof SUB_KEEP_BELOW !== 'undefined') SUB_KEEP_BELOW = 12;
+            if (typeof SUB_CHUNK !== 'undefined') SUB_CHUNK = 16;
+            try {
+                var pools = [AppState.processedSubtitles, AppState.filteredData];
+                if (typeof file1Data !== 'undefined' && file1Data) pools.push(file1Data.subtitles);
+                if (typeof file2Data !== 'undefined' && file2Data) pools.push(file2Data.subtitles);
+                for (var k = 0; k < pools.length; k++) {
+                    var arr = pools[k]; if (!arr || !arr.length) continue;
+                    for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].rubyHtml) arr[i].rubyHtml = '';
+                }
+            } catch (e) { }
+            // 立刻裁掉離畫面很遠的行；spacer 會補上高度，閱讀位置不變
+            try { if (typeof _batchTrimOffscreen === 'function') _batchTrimOffscreen(); } catch (e) { }
+            if (first && typeof showGlobalStatus === 'function') {
+                showGlobalStatus('已啟用手機省記憶體模式：劇集是影片串流，播放時會縮減字幕暫存。', 4000);
+            }
+        }
+        function exitMediaLowMemMode() {
+            if (!_mediaLowMem) return;
+            _mediaLowMem = false;
+            if (typeof SUB_KEEP_ABOVE !== 'undefined') SUB_KEEP_ABOVE = _subKeepNormal.above;
+            if (typeof SUB_KEEP_BELOW !== 'undefined') SUB_KEEP_BELOW = _subKeepNormal.below;
+            if (typeof SUB_CHUNK !== 'undefined') SUB_CHUNK = _subKeepNormal.chunk;
+            try { scheduleSessionSave(false); } catch (e) { }
+        }
         function scheduleKuroRebuildMobile() {
             clearTimeout(_kuroRebuildTimer);
             _kuroRebuildTimer = 0;
             if (_pageLeaving || !isMobileView() || document.hidden || !AppState.furiganaEnabled || !AppState.processedSubtitles.length) return;
-            _kuroRebuildTimer = setTimeout(function () { _kuroRebuildTimer = 0; if (!document.hidden && !isAudioPlaying()) { try { initKuromoji(); } catch (e) { } } }, 1200);
+            _kuroRebuildPending = true;   // 不設 timer：等使用者真的開始瀏覽字幕才重建
+        }
+        // 按需重建：使用者開始滾動/點句時，若注音仍開著但字典已被釋放，此刻才重建一次。
+        function maybeRebuildKuroOnDemand() {
+            if (!isMobileView() || !_kuroRebuildPending || _pageLeaving || document.hidden) return;
+            if (!AppState.furiganaEnabled || isKuroshiroReady || kuroLoading || isAudioPlaying()) return;
+            _kuroRebuildPending = false;
+            try { initKuromoji(); } catch (e) { }
         }
 
         const KURO_DICT_SOURCES = [
@@ -2202,7 +2297,8 @@
                         if (!_pageLeaving && !isAudioPlaying() && !document.hidden && AppState.furiganaEnabled) {
                             clearInterval(_kc);
                             window.__kuroRetry = false;
-                            try { initKuromoji(); } catch (e) { }
+                            // 暫停後同樣「只標記、不立刻重建」：等使用者滾動字幕才補注音，避免 40MB 震盪
+                            try { scheduleKuroRebuildMobile(); } catch (e) { }
                         }
                     }, 2500);
                 }
@@ -2702,6 +2798,9 @@
           AppState.currentQuery = '';
           updateDisplay();   // 立即渲染第一屏，避免大档案时整页卡死
           if (!restoring) scheduleSessionSave(true);
+          // 若剧集已先载入、现在才载入字幕，同样要挡住注音（先关再决定是否生成）
+          try { enforceFuriganaMediaGuard(true); } catch (e) { }
+          try { enterMediaLowMemMode(); } catch (e) { }
 
           // 后台分块生成平假名注音（不阻塞主线程，开着进度条）
           if (isKuroshiroReady && AppState.processedSubtitles.length > 0) {
@@ -3294,7 +3393,7 @@
         
         // ==================== 渲染与无限滚动 ====================
         // ============ 音訊播放器：貼連結直接播 ＋ 與字幕對時 ============
-        var MP = { hls: null, mode: 'none', token: 0, audioDelaySec: 0, stopped: false, started: false, singleSentence: false, singleStopAt: 0, singleIdx: -1 }; // audioDelaySec：音讯偏移，负＝字幕提前、正＝字幕延后（±1s ～ ±1min）
+        var MP = { hls: null, mode: 'none', token: 0, audioDelaySec: 0, stopped: false, started: false, singleSentence: false, singleStopAt: 0, singleIdx: -1 }; // audioDelaySec：音讯偏移，负＝字幕提前、正＝字幕延后（±1s ～ ±2min）
         // 現在只育一颗「音訊」元素：mpAudio。<video> 已整顆拿掉，字幕聯動照舊走 currentTime。
         function medEl() { return document.getElementById('mpAudio'); }
         function medErr(msg) { var e = document.getElementById('mpErr'); if (e) e.textContent = msg || ''; }
@@ -3375,6 +3474,14 @@
                 try { vv.removeAttribute('src'); vv.load(); } catch (e) { }
             }
             try { if (MP._blobUrl) { URL.revokeObjectURL(MP._blobUrl); MP._blobUrl = null; } } catch (e) { }
+            MP.src = null;   // 清掉媒體標記，讓注音開關在「停止播放」後可以重新使用
+            try { exitMediaLowMemMode(); } catch (e) { }
+            var sf = document.getElementById('swFurigana');
+            if (sf) {
+              sf.disabled = false; sf.title = '';
+              var sl = sf.nextElementSibling;
+              if (sl && sl.classList && sl.classList.contains('settings-slider')) sl.title = '';
+            }
             var st = document.getElementById('mpStage'); if (st) st.classList.remove('show');
             MP.stopped = true;
             soundDotOn(); refreshMini();
@@ -3437,6 +3544,61 @@
             }
             next();
         }
+        // ================= iPhone 原生 HLS：避開錯誤的 master playlist =================
+        // 實測 2dz 劇集的 master 只有一個 variant，卻把 BANDWIDTH 標成 128（實際是 2000kbps、
+        // 1920x1040 的影片串流），media playlist 還是 350KB 的 VOD 完整清單（每片 2 秒）。
+        // iOS Safari 走系統原生播放器（沒有 MSE，hls.js 的小緩衝設定完全用不上），
+        // 它會依 BANDWIDTH 估算「預載多少算安全」；128 讓它以為整部劇也才幾 MB，
+        // 於是一路預緩衝影片片段，和字幕頁疊加後把 WebContent 擠爆 →「無法開啟網頁」。
+        // 這裡先抓 master（該站有 CORS），直接把它指向的 media playlist 交給系統播放器：
+        //   · 仍是原本的 http(s) URL（不是 blob/data），iOS 原生 HLS 100% 支援
+        //   · 少了錯誤的 BANDWIDTH，Safari 改依實際下載速率估算緩衝
+        //   · 任何失敗／逾時立刻回退原 URL，播放行為完全不變
+        var _iosHlsResolvedCache = Object.create(null);
+        function resolveIosHlsMediaUrl(url, cb) {
+            if (!(typeof IS_IOS !== 'undefined' && IS_IOS && /\.m3u8(\?|#|$)/i.test(url))) { cb(url); return; }
+            if (_iosHlsResolvedCache[url]) { cb(_iosHlsResolvedCache[url]); return; }
+            var done = false;
+            function finish(u) {
+                if (done) return; done = true;
+                var keys = Object.keys(_iosHlsResolvedCache);
+                if (keys.length > 60) delete _iosHlsResolvedCache[keys[0]];
+                _iosHlsResolvedCache[url] = u;
+                cb(u);
+            }
+            var timer = setTimeout(function () { finish(url); }, 2500);
+            // 只讀回應的第一個 chunk 就中斷下載：master 只有 102 bytes，
+            // 但有些線路給的其實是 350KB 的 media playlist，整份抓下來反而白佔記憶體。
+            function readHead(r) {
+                if (!r.ok) return Promise.reject(new Error('hls master http ' + r.status));
+                if (!r.body || typeof r.body.getReader !== 'function') return r.text();
+                var reader = r.body.getReader();
+                return reader.read().then(function (chunk) {
+                    try { reader.cancel(); } catch (e) { }
+                    try { return new TextDecoder('utf-8').decode(chunk.value || new Uint8Array()); }
+                    catch (e) { return ''; }
+                });
+            }
+            try {
+                fetch(url, { method: 'GET', mode: 'cors', cache: 'no-store', credentials: 'omit' })
+                    .then(readHead)
+                    .then(function (txt) {
+                        clearTimeout(timer);
+                        if (!/#EXT-X-STREAM-INF/i.test(txt)) { finish(url); return; }  // 本來就是 media playlist
+                        var lines = txt.split(/\r?\n/), variant = '';
+                        for (var i = 0; i < lines.length; i++) {
+                            var s = lines[i].trim();
+                            if (!s || s.charAt(0) === '#') continue;
+                            variant = s; break;
+                        }
+                        if (!variant) { finish(url); return; }
+                        var abs;
+                        try { abs = new URL(variant, url).href; } catch (e) { finish(url); return; }
+                        finish(/^https?:\/\//i.test(abs) ? abs : url);
+                    })
+                    .catch(function () { clearTimeout(timer); finish(url); });
+            } catch (e) { clearTimeout(timer); finish(url); }
+        }
         function tryDirect(url, o) {
             o = o || {};
             var v = medEl(); if (!v) return;
@@ -3446,11 +3608,16 @@
             try { if (MP.hls) { MP.hls.destroy(); } } catch (e) { }
             MP.hls = null;
             MP.mode = 'file'; MP.src = url;
+            // 手機字幕＋劇集：一載入媒體就關掉注音、釋放字典，避免 1080p 緩衝＋220MB 字典疊加把分頁擠爆
+            try { enforceFuriganaMediaGuard(true); } catch (e) { }
+            // 同時進入低記憶體模式（縮字幕視窗、丟全劇注音字串、播放中不寫 IndexedDB）
+            try { enterMediaLowMemMode(); } catch (e) { }
             // 換新媒體時釋放上一個本機音檔的 blob URL：否则每載一集就永久留住一顆音檔 blob（動輒數十 MB），
             // 多集累積下來數百 MB，播放＋瀏覽字幕時把 iOS WebContent 擠爆 → 跳回首頁／無法開啟頁面。
             if (MP._blobUrl && MP._blobUrl !== url) { try { URL.revokeObjectURL(MP._blobUrl); } catch (e) { } MP._blobUrl = null; }
             medErr(''); showFix('');
             var settled = false, watch = null;
+            var _iosFallbackUrl = null, _iosFallbackTried = false;   // iOS：解析失敗時自動退回原 master URL
             function ok() {
                 if (tk !== MP.token || settled) return;
                 settled = true; clearTimeout(watch);
@@ -3473,6 +3640,16 @@
             v.oncanplay = ok; v.onloadeddata = ok;
             v.onerror = function () {
                 var c = v.error ? v.error.code : 0;
+                // 萬一某條線路的 media playlist 不能直接餵給系統播放器，自動退回原本的 master URL 再試一次，
+                // 不讓新解析邏輯把原本能播的劇集弄成不能播。
+                if (_iosFallbackUrl && !_iosFallbackTried && tk === MP.token && !settled) {
+                    _iosFallbackTried = true;
+                    v.src = _iosFallbackUrl; MP.src = _iosFallbackUrl;
+                    try { var pf = v.play(); if (pf && pf.catch) pf.catch(function () { }); } catch (e) { }
+                    clearTimeout(watch);
+                    watch = setTimeout(function () { if (!settled && tk === MP.token) fail('slow'); }, 20000);
+                    return;
+                }
                 fail(c === 2 ? 'network' : (c === 4 ? 'format' : 'other'));
             };
             if (/\.m3u8(\?|#|$)/i.test(url)) {
@@ -3481,10 +3658,29 @@
                 var _iosNativeHls = false;
                 try { _iosNativeHls = !!(v.canPlayType('application/vnd.apple.mpegurl') || v.canPlayType('application/x-mpegURL')); } catch (e) { }
                 if (_iosNativeHls && !(window.Hls && window.Hls.isSupported && window.Hls.isSupported())) {
+                    if (typeof IS_IOS !== 'undefined' && IS_IOS) {
+                        // iPhone/iPad：先解析掉 BANDWIDTH=128 的 master，改餵真實 media playlist，
+                        // 讓系統播放器不要用「假的低碼率」無限制預緩衝影片片段。
+                        resolveIosHlsMediaUrl(url, function (playUrl) {
+                            if (tk !== MP.token) return;
+                            _iosFallbackUrl = (playUrl !== url) ? url : null;
+                            _iosFallbackTried = false;
+                            v.preload = 'none';
+                            v.hidden = false;
+                            v.src = playUrl;
+                            MP.src = playUrl;
+                            setStage();
+                            try { var pn = v.play(); if (pn && pn.catch) pn.catch(function () { }); } catch (e) { }
+                            clearTimeout(watch);
+                            watch = setTimeout(function () { if (!settled && tk === MP.token) fail('slow'); }, 20000);
+                        });
+                        return;
+                    }
+                    // 桌機 Safari 也支援原生 HLS，但記憶體充裕，維持原本直接掛 master 的作法。
                     v.hidden = false;
                     v.src = url;
                     setStage();
-                    try { var pn = v.play(); if (pn && pn.catch) pn.catch(function () { }); } catch (e) { }
+                    try { var pn2 = v.play(); if (pn2 && pn2.catch) pn2.catch(function () { }); } catch (e) { }
                     clearTimeout(watch);
                     watch = setTimeout(function () { if (!settled && tk === MP.token) fail('slow'); }, 20000);
                     return;
@@ -3533,6 +3729,7 @@
             // 入口现在只有两个：常用剧集（dzPickPlay）、本机音档（initMediaUI）。
             // 以前「贴 player.php?id= 就查表直播」与「🔎 帮我找」都随直连结那一格一起拿掉了。
             tryDirect(url, {});
+            try { enforceFuriganaMediaGuard(false); } catch (e) { }
         }
         function doHls(url) { tryDirect(url, {}); }
         // 2dz 的 m3u8 直鏈存起來：m3u8 自己有 CORS，所以存過一次之後
@@ -4404,6 +4601,185 @@
                 { label: "线路3／第08集", url: "https://v5.qqqrst.com/yyv5/202410/20/eJLk1Z9BG724/video/index.m3u8" },
                 { label: "线路3／第09集", url: "https://v2.qqqrst.com/yyv2/202410/20/tPaBD19vXA22/video/index.m3u8" },
                 { label: "线路3／第10集", url: "https://v5.qqqrst.com/yyv5/202410/20/0L8Y7Mkfrw24/video/index.m3u8" },
+            ] },
+
+            "31254": { name: "请和我的老公结婚日版", list: [
+                { label: "线路1／第01集", url: "https://v14.wsyzym3u8.com/202506/26/ZFgBLEL5dL20/video/index.m3u8" },
+                { label: "线路1／第02集", url: "https://v13.wsyzym3u8.com/202506/26/6ER9vKDtVH21/video/index.m3u8" },
+                { label: "线路1／第03集", url: "https://v13.wsyzym3u8.com/202507/04/Um8v4F43ur24/video/index.m3u8" },
+                { label: "线路1／第04集", url: "https://v14.wsyzym3u8.com/202507/04/XVWjHQkNv919/video/index.m3u8" },
+                { label: "线路1／第05集", url: "https://v13.wsyzym3u8.com/202507/10/m1SSyU43J422/video/index.m3u8" },
+                { label: "线路1／第06集", url: "https://v13.wsyzym3u8.com/202507/10/4tKC3rqZaZ20/video/index.m3u8" },
+                { label: "线路1／第07集", url: "https://v13.wsyzym3u8.com/202507/17/JSNdfy2skE19/video/index.m3u8" },
+                { label: "线路1／第08集", url: "https://v13.wsyzym3u8.com/202507/17/rjkTFzr0Gz22/video/index.m3u8" },
+                { label: "线路1／第09集", url: "https://v14.wsyzym3u8.com/202507/25/qkfmfPK60W23/video/index.m3u8" },
+                { label: "线路1／第10集", url: "https://v14.wsyzym3u8.com/202507/25/yAWm5GsHKF21/video/index.m3u8" },
+                { label: "线路2／第01集", url: "https://v14.qqqrst.com/yyv14/202506/26/ZFgBLEL5dL20/video/index.m3u8" },
+                { label: "线路2／第02集", url: "https://v13.qqqrst.com/yyv13/202506/26/6ER9vKDtVH21/video/index.m3u8" },
+                { label: "线路2／第03集", url: "https://v13.qqqrst.com/yyv13/202507/04/Um8v4F43ur24/video/index.m3u8" },
+                { label: "线路2／第04集", url: "https://v14.qqqrst.com/yyv14/202507/04/XVWjHQkNv919/video/index.m3u8" },
+                { label: "线路2／第05集", url: "https://v13.qqqrst.com/yyv13/202507/10/m1SSyU43J422/video/index.m3u8" },
+                { label: "线路2／第06集", url: "https://v13.qqqrst.com/yyv13/202507/10/4tKC3rqZaZ20/video/index.m3u8" },
+                { label: "线路2／第07集", url: "https://v13.qqqrst.com/yyv13/202507/17/JSNdfy2skE19/video/index.m3u8" },
+                { label: "线路2／第08集", url: "https://v13.qqqrst.com/yyv13/202507/17/rjkTFzr0Gz22/video/index.m3u8" },
+                { label: "线路2／第09集", url: "https://v14.qqqrst.com/yyv14/202507/25/qkfmfPK60W23/video/index.m3u8" },
+                { label: "线路2／第10集", url: "https://v14.qqqrst.com/yyv14/202507/25/yAWm5GsHKF21/video/index.m3u8" },
+                { label: "线路3／第01集", url: "https://v10.ppqrrs.com/wjv10/202506/26/mfKTS1z53a82/video/index.m3u8" },
+                { label: "线路3／第02集", url: "https://v10.ppqrrs.com/wjv10/202506/26/VSmHjd5BeW82/video/index.m3u8" },
+                { label: "线路3／第03集", url: "https://v8.ppqrrs.com/wjv8/202507/04/LKCr7g5ZsC80/video/index.m3u8" },
+                { label: "线路3／第04集", url: "https://v11.ppqrrs.com/wjv11/202507/04/hyjtd1i2yz83/video/index.m3u8" },
+                { label: "线路3／第05集", url: "https://v1.ppqrrs.com/wjv1/202507/10/PTwVpvQuJu85/video/index.m3u8" },
+                { label: "线路3／第06集", url: "https://v1.ppqrrs.com/wjv1/202507/10/6DtGZZyc5Z85/video/index.m3u8" },
+                { label: "线路3／第07集", url: "https://v12.ppqrrs.com/wjv12/202507/17/kSPng6h7Wf84/video/index.m3u8" },
+                { label: "线路3／第08集", url: "https://v8.ppqrrs.com/wjv8/202507/17/egYzC5gYAF80/video/index.m3u8" },
+                { label: "线路3／第09集", url: "https://v8.ppqrrs.com/wjv8/202507/25/nEjqiFG75k80/video/index.m3u8" },
+                { label: "线路3／第10集", url: "https://v8.ppqrrs.com/wjv8/202507/25/nyqaB6dAsD80/video/index.m3u8" },
+            ] },
+
+            "3012": { name: "黑崎先生停不下来的专一之爱", list: [
+                { label: "线路1／第01集", url: "https://v14.wsyzym3u8.com/202603/11/fiDS7a9PAJ27/video/index.m3u8" },
+                { label: "线路1／第02集", url: "https://v14.wsyzym3u8.com/202603/11/YPkVJY4b8q27/video/index.m3u8" },
+                { label: "线路1／第03集", url: "https://v13.wsyzym3u8.com/202603/11/tLT8zRF2MJ22/video/index.m3u8" },
+                { label: "线路1／第04集", url: "https://v13.wsyzym3u8.com/202603/11/1Ps063Zbrh22/video/index.m3u8" },
+                { label: "线路1／第05集", url: "https://v13.wsyzym3u8.com/202603/11/dT1PqAGhm822/video/index.m3u8" },
+                { label: "线路1／第06集", url: "https://v14.wsyzym3u8.com/202603/11/JPcS1671KV27/video/index.m3u8" },
+                { label: "线路1／第07集", url: "https://v14.wsyzym3u8.com/202603/11/tuUC4neDFX27/video/index.m3u8" },
+                { label: "线路1／第08集", url: "https://v14.wsyzym3u8.com/202603/11/gfBBExUFGz22/video/index.m3u8" },
+                { label: "线路1／第09集", url: "https://v13.wsyzym3u8.com/202603/11/ZASFDNGdSW27/video/index.m3u8" },
+                { label: "线路1／第10集", url: "https://v14.wsyzym3u8.com/202603/11/sc4a6bjiQh27/video/index.m3u8" },
+                { label: "线路1／第11集", url: "https://v13.wsyzym3u8.com/202603/18/4UDzPYJdRi27/video/index.m3u8" },
+                { label: "线路1／第12集", url: "https://v14.wsyzym3u8.com/202603/25/zMnMHbAjVD27/video/index.m3u8" },
+                { label: "线路2／第01集", url: "https://svip.ryiplay18.com/20260114/583_a63d2a46/index.m3u8" },
+                { label: "线路2／第02集", url: "https://svip.ryiplay18.com/20260114/582_2295d6cb/index.m3u8" },
+                { label: "线路2／第03集", url: "https://svip.ryiplay18.com/20260121/936_ab5420ca/index.m3u8" },
+                { label: "线路2／第04集", url: "https://svip.ryiplay18.com/20260128/1285_252db5b5/index.m3u8" },
+                { label: "线路2／第05集", url: "https://svip.ryiplay18.com/20260204/1541_0408358c/index.m3u8" },
+                { label: "线路2／第06集", url: "https://svip.ryiplay18.com/20260211/2072_2f0b1b41/index.m3u8" },
+                { label: "线路2／第07集", url: "https://svip.ryiplay18.com/20260226/3366_510b6d48/index.m3u8" },
+                { label: "线路2／第08集", url: "https://svip.ryiplay18.com/20260226/3365_a5e92404/index.m3u8" },
+                { label: "线路2／第09集", url: "https://svip.ryiplay18.com/20260304/3485_9a888cc1/index.m3u8" },
+                { label: "线路2／第10集", url: "https://svip.ryplay14.com/20260311/15470_ca8cf58b/index.m3u8" },
+                { label: "线路2／第11集", url: "https://svip.ryiplay18.com/20260318/3870_e5183293/index.m3u8" },
+                { label: "线路2／第12集", url: "https://svip.ryiplay18.com/20260325/4125_19c06bfe/index.m3u8" },
+                { label: "线路3／第01集", url: "https://vodcnd11.myqqdd.com/20260128/GwXPPb4k/index.m3u8" },
+                { label: "线路3／第02集", url: "https://vodcnd11.myqqdd.com/20260128/SlxcIceA/index.m3u8" },
+                { label: "线路3／第03集", url: "https://vodcnd11.myqqdd.com/20260128/mq7ForlJ/index.m3u8" },
+                { label: "线路3／第04集", url: "https://vodcnd05.myqqdd.com/20260128/ekRuDMy7/index.m3u8" },
+                { label: "线路3／第05集", url: "https://vodcnd13.myqqdd.com/20260204/GcOumbUz/index.m3u8" },
+                { label: "线路3／第06集", url: "https://vodcnd11.myqqdd.com/20260215/yRMvR0is/index.m3u8" },
+                { label: "线路3／第07集", url: "https://vodcnd11.myqqdd.com/20260218/tDFHEZ0X/index.m3u8" },
+                { label: "线路3／第08集", url: "https://vodcnd11.myqqdd.com/20260225/xOlvtUKj/index.m3u8" },
+                { label: "线路3／第09集", url: "https://vodcnd11.myqqdd.com/20260304/aqfY4GiU/index.m3u8" },
+                { label: "线路3／第10集", url: "https://vodcnd11.myqqdd.com/20260311/6PNYk527/index.m3u8" },
+                { label: "线路3／第11集", url: "https://vodcnd11.myqqdd.com/20260318/JRnTjXbh/index.m3u8" },
+                { label: "线路3／第12集", url: "https://vodcnd02.myqqdd.com/20260325/4B4pk1iu/index.m3u8" },
+                { label: "线路4／第01集", url: "https://v14.qqqrst.com/yyv14/202603/11/fiDS7a9PAJ27/video/index.m3u8" },
+                { label: "线路4／第02集", url: "https://v14.qqqrst.com/yyv14/202603/11/YPkVJY4b8q27/video/index.m3u8" },
+                { label: "线路4／第03集", url: "https://v13.qqqrst.com/yyv13/202603/11/tLT8zRF2MJ22/video/index.m3u8" },
+                { label: "线路4／第04集", url: "https://v13.qqqrst.com/yyv13/202603/11/1Ps063Zbrh22/video/index.m3u8" },
+                { label: "线路4／第05集", url: "https://v13.qqqrst.com/yyv13/202603/11/dT1PqAGhm822/video/index.m3u8" },
+                { label: "线路4／第06集", url: "https://v14.qqqrst.com/yyv14/202603/11/JPcS1671KV27/video/index.m3u8" },
+                { label: "线路4／第07集", url: "https://v14.qqqrst.com/yyv14/202603/11/tuUC4neDFX27/video/index.m3u8" },
+                { label: "线路4／第08集", url: "https://v14.qqqrst.com/yyv14/202603/11/gfBBExUFGz22/video/index.m3u8" },
+                { label: "线路4／第09集", url: "https://v13.qqqrst.com/yyv13/202603/11/ZASFDNGdSW27/video/index.m3u8" },
+                { label: "线路4／第10集", url: "https://v14.qqqrst.com/yyv14/202603/11/sc4a6bjiQh27/video/index.m3u8" },
+                { label: "线路4／第11集", url: "https://v13.qqqrst.com/yyv13/202603/18/4UDzPYJdRi27/video/index.m3u8" },
+                { label: "线路4／第12集", url: "https://v14.qqqrst.com/yyv14/202603/25/zMnMHbAjVD27/video/index.m3u8" },
+                { label: "线路5／第01集", url: "https://v9.ppqrrs.com/wjv9/202603/11/CyL8VRWNCX92/video/index.m3u8" },
+                { label: "线路5／第02集", url: "https://v8.ppqrrs.com/wjv8/202603/11/2eYTzTaK2a96/video/index.m3u8" },
+                { label: "线路5／第03集", url: "https://v4.ppqrrs.com/wjv4/202603/11/VPEn8dR4Qa92/video/index.m3u8" },
+                { label: "线路5／第04集", url: "https://v8.ppqrrs.com/wjv8/202603/11/GAQbiY246k91/video/index.m3u8" },
+                { label: "线路5／第05集", url: "https://v11.ppqrrs.com/wjv11/202603/11/pN199ZXjUg86/video/index.m3u8" },
+                { label: "线路5／第06集", url: "https://v3.ppqrrs.com/wjv3/202603/11/82EPmkEGVn91/video/index.m3u8" },
+                { label: "线路5／第07集", url: "https://v6.ppqrrs.com/wjv6/202603/11/5dWSqe6gZr96/video/index.m3u8" },
+                { label: "线路5／第08集", url: "https://v5.ppqrrs.com/wjv5/202603/11/cWAW5Z5JGB87/video/index.m3u8" },
+                { label: "线路5／第09集", url: "https://v9.ppqrrs.com/wjv9/202603/11/WJ299Frhvj94/video/index.m3u8" },
+                { label: "线路5／第10集", url: "https://v8.ppqrrs.com/wjv8/202603/11/X7x0ZLps2w88/video/index.m3u8" },
+                { label: "线路5／第11集", url: "https://v2.ppqrrs.com/wjv2/202603/18/5JVyLDqYUr87/video/index.m3u8" },
+                { label: "线路5／第12集", url: "https://v10.ppqrrs.com/wjv10/202603/25/wh6irkjni195/video/index.m3u8" },
+            ] },
+
+            "14879": { name: "平屋慢生活", list: [
+                { label: "线路1／第01集", url: "https://v14.wsyzym3u8.com/202511/07/xi77N3EAmB19/video/index.m3u8" },
+                { label: "线路1／第02集", url: "https://v13.wsyzym3u8.com/202511/07/1yHvFqRXWM19/video/index.m3u8" },
+                { label: "线路1／第03集", url: "https://v14.wsyzym3u8.com/202511/07/nEB3aHPHYD21/video/index.m3u8" },
+                { label: "线路1／第04集", url: "https://v13.wsyzym3u8.com/202511/07/Bn5pGp7JxL19/video/index.m3u8" },
+                { label: "线路1／第05集", url: "https://v13.wsyzym3u8.com/202511/14/L7SMh6QBvq23/video/index.m3u8" },
+                { label: "线路1／第06集", url: "https://v14.wsyzym3u8.com/202511/14/8tpvYeksJJ22/video/index.m3u8" },
+                { label: "线路1／第07集", url: "https://v14.wsyzym3u8.com/202511/14/AidFw954yP22/video/index.m3u8" },
+                { label: "线路1／第08集", url: "https://v14.wsyzym3u8.com/202511/14/RgsvS9ep0J24/video/index.m3u8" },
+                { label: "线路1／第09集", url: "https://v14.wsyzym3u8.com/202511/21/esr5UJ5vdc20/video/index.m3u8" },
+                { label: "线路1／第10集", url: "https://v14.wsyzym3u8.com/202511/21/VKmWJFL7w023/video/index.m3u8" },
+                { label: "线路1／第11集", url: "https://v14.wsyzym3u8.com/202511/21/4DstbtpskZ21/video/index.m3u8" },
+                { label: "线路1／第12集", url: "https://v13.wsyzym3u8.com/202511/21/butGz4gUMe20/video/index.m3u8" },
+                { label: "线路1／第13集", url: "https://v14.wsyzym3u8.com/202511/28/HrRaRY3Nin21/video/index.m3u8" },
+                { label: "线路1／第14集", url: "https://v13.wsyzym3u8.com/202511/28/AU7HPJGKge20/video/index.m3u8" },
+                { label: "线路1／第15集", url: "https://v14.wsyzym3u8.com/202511/28/Yhk4B1YKss20/video/index.m3u8" },
+                { label: "线路1／第16集", url: "https://v14.wsyzym3u8.com/202511/28/XaZiEvbrNM20/video/index.m3u8" },
+                { label: "线路1／第17集", url: "https://v14.wsyzym3u8.com/202512/05/0M2niupAe027/video/index.m3u8" },
+                { label: "线路1／第18集", url: "https://v14.wsyzym3u8.com/202512/05/mhRPJy6WJd27/video/index.m3u8" },
+                { label: "线路1／第19集", url: "https://v13.wsyzym3u8.com/202512/05/NACRUEP1wM27/video/index.m3u8" },
+                { label: "线路1／第20集", url: "https://v14.wsyzym3u8.com/202512/05/STsEYk3e8z27/video/index.m3u8" },
+                { label: "线路2／第01集", url: "https://svip.ryplay14.com/20251107/12267_9694da4b/index.m3u8" },
+                { label: "线路2／第02集", url: "https://svip.ryplay14.com/20251107/12268_e4a61037/index.m3u8" },
+                { label: "线路2／第03集", url: "https://svip.ryplay14.com/20251107/12269_9ac972a0/index.m3u8" },
+                { label: "线路2／第04集", url: "https://svip.ryplay14.com/20251107/12270_c0d1cd2f/index.m3u8" },
+                { label: "线路2／第05集", url: "https://svip.ryplay14.com/20251114/12552_32ba76f3/index.m3u8" },
+                { label: "线路2／第06集", url: "https://svip.ryplay14.com/20251114/12555_819dfae7/index.m3u8" },
+                { label: "线路2／第07集", url: "https://svip.ryplay14.com/20251114/12554_05fbf622/index.m3u8" },
+                { label: "线路2／第08集", url: "https://svip.ryplay14.com/20251114/12553_228165ce/index.m3u8" },
+                { label: "线路2／第09集", url: "https://svip.ryplay14.com/20251121/12827_86e9c8b0/index.m3u8" },
+                { label: "线路2／第10集", url: "https://svip.ryplay14.com/20251121/12830_6a6ca455/index.m3u8" },
+                { label: "线路2／第11集", url: "https://svip.ryplay14.com/20251121/12829_57226316/index.m3u8" },
+                { label: "线路2／第12集", url: "https://svip.ryplay14.com/20251121/12828_366de069/index.m3u8" },
+                { label: "线路2／第13集", url: "https://svip.ryplay14.com/20251128/13052_f0c49e41/index.m3u8" },
+                { label: "线路2／第14集", url: "https://svip.ryplay14.com/20251128/13053_882b607a/index.m3u8" },
+                { label: "线路2／第15集", url: "https://svip.ryplay14.com/20251128/13051_9546af71/index.m3u8" },
+                { label: "线路2／第16集", url: "https://svip.ryplay14.com/20251128/13050_371148b9/index.m3u8" },
+                { label: "线路2／第17集", url: "https://svip.ryplay14.com/20251205/13232_dd167668/index.m3u8" },
+                { label: "线路2／第18集", url: "https://svip.ryplay14.com/20251205/13231_b2e3ed97/index.m3u8" },
+                { label: "线路2／第19集", url: "https://svip.ryplay14.com/20251205/13233_8ceedeaf/index.m3u8" },
+                { label: "线路2／第20集", url: "https://svip.ryplay14.com/20251205/13234_813ce566/index.m3u8" },
+                { label: "线路3／第01集", url: "https://v14.qqqrst.com/yyv14/202511/07/xi77N3EAmB19/video/index.m3u8" },
+                { label: "线路3／第02集", url: "https://v13.qqqrst.com/yyv13/202511/07/1yHvFqRXWM19/video/index.m3u8" },
+                { label: "线路3／第03集", url: "https://v14.qqqrst.com/yyv14/202511/07/nEB3aHPHYD21/video/index.m3u8" },
+                { label: "线路3／第04集", url: "https://v13.qqqrst.com/yyv13/202511/07/Bn5pGp7JxL19/video/index.m3u8" },
+                { label: "线路3／第05集", url: "https://v13.qqqrst.com/yyv13/202511/14/L7SMh6QBvq23/video/index.m3u8" },
+                { label: "线路3／第06集", url: "https://v14.qqqrst.com/yyv14/202511/14/8tpvYeksJJ22/video/index.m3u8" },
+                { label: "线路3／第07集", url: "https://v14.qqqrst.com/yyv14/202511/14/AidFw954yP22/video/index.m3u8" },
+                { label: "线路3／第08集", url: "https://v14.qqqrst.com/yyv14/202511/14/RgsvS9ep0J24/video/index.m3u8" },
+                { label: "线路3／第09集", url: "https://v14.qqqrst.com/yyv14/202511/21/esr5UJ5vdc20/video/index.m3u8" },
+                { label: "线路3／第10集", url: "https://v14.qqqrst.com/yyv14/202511/21/VKmWJFL7w023/video/index.m3u8" },
+                { label: "线路3／第11集", url: "https://v14.qqqrst.com/yyv14/202511/21/4DstbtpskZ21/video/index.m3u8" },
+                { label: "线路3／第12集", url: "https://v13.qqqrst.com/yyv13/202511/21/butGz4gUMe20/video/index.m3u8" },
+                { label: "线路3／第13集", url: "https://v14.qqqrst.com/yyv14/202511/28/HrRaRY3Nin21/video/index.m3u8" },
+                { label: "线路3／第14集", url: "https://v13.qqqrst.com/yyv13/202511/28/AU7HPJGKge20/video/index.m3u8" },
+                { label: "线路3／第15集", url: "https://v14.qqqrst.com/yyv14/202511/28/Yhk4B1YKss20/video/index.m3u8" },
+                { label: "线路3／第16集", url: "https://v14.qqqrst.com/yyv14/202511/28/XaZiEvbrNM20/video/index.m3u8" },
+                { label: "线路3／第17集", url: "https://v14.qqqrst.com/yyv14/202512/05/0M2niupAe027/video/index.m3u8" },
+                { label: "线路3／第18集", url: "https://v14.qqqrst.com/yyv14/202512/05/mhRPJy6WJd27/video/index.m3u8" },
+                { label: "线路3／第19集", url: "https://v13.qqqrst.com/yyv13/202512/05/NACRUEP1wM27/video/index.m3u8" },
+                { label: "线路3／第20集", url: "https://v14.qqqrst.com/yyv14/202512/05/STsEYk3e8z27/video/index.m3u8" },
+                { label: "线路4／第01集", url: "https://v12.ppqrrs.com/wjv12/202511/07/6aELgk1GHr84/video/index.m3u8" },
+                { label: "线路4／第02集", url: "https://v10.ppqrrs.com/wjv10/202511/07/6pQVhZkdvH82/video/index.m3u8" },
+                { label: "线路4／第03集", url: "https://v12.ppqrrs.com/wjv12/202511/07/Cb9c7v4TNU84/video/index.m3u8" },
+                { label: "线路4／第04集", url: "https://v8.ppqrrs.com/wjv8/202511/07/ZV3icKFw5Z80/video/index.m3u8" },
+                { label: "线路4／第05集", url: "https://v10.ppqrrs.com/wjv10/202511/14/UgQBEga2ty82/video/index.m3u8" },
+                { label: "线路4／第06集", url: "https://v10.ppqrrs.com/wjv10/202511/14/9MxAAfy7Lh82/video/index.m3u8" },
+                { label: "线路4／第07集", url: "https://v12.ppqrrs.com/wjv12/202511/14/xVzEfndGJA84/video/index.m3u8" },
+                { label: "线路4／第08集", url: "https://v11.ppqrrs.com/wjv11/202511/14/8iZCJUL7tD83/video/index.m3u8" },
+                { label: "线路4／第09集", url: "https://v12.ppqrrs.com/wjv12/202511/21/3PfBYnnPCZ84/video/index.m3u8" },
+                { label: "线路4／第10集", url: "https://v11.ppqrrs.com/wjv11/202511/21/9PJyjM6vfh83/video/index.m3u8" },
+                { label: "线路4／第11集", url: "https://v11.ppqrrs.com/wjv11/202511/21/1cHfs7HZbg83/video/index.m3u8" },
+                { label: "线路4／第12集", url: "https://v12.ppqrrs.com/wjv12/202511/21/BBcDP1638B84/video/index.m3u8" },
+                { label: "线路4／第13集", url: "https://v1.ppqrrs.com/wjv1/202511/28/bE6BVsivQQ96/video/index.m3u8" },
+                { label: "线路4／第14集", url: "https://v12.ppqrrs.com/wjv12/202511/28/cPEvbzCDjn91/video/index.m3u8" },
+                { label: "线路4／第15集", url: "https://v6.ppqrrs.com/wjv6/202511/28/avhJiXUg6X90/video/index.m3u8" },
+                { label: "线路4／第16集", url: "https://v6.ppqrrs.com/wjv6/202511/28/uwiXWdQRaJ90/video/index.m3u8" },
+                { label: "线路4／第17集", url: "https://v2.ppqrrs.com/wjv2/202512/05/bp2jEv5zSr96/video/index.m3u8" },
+                { label: "线路4／第18集", url: "https://v8.ppqrrs.com/wjv8/202512/05/5zxUyvZKcd94/video/index.m3u8" },
+                { label: "线路4／第19集", url: "https://v1.ppqrrs.com/wjv1/202512/05/xQG6iaijkj91/video/index.m3u8" },
+                { label: "线路4／第20集", url: "https://v8.ppqrrs.com/wjv8/202512/05/46W7MRVXi295/video/index.m3u8" },
             ] }
         };
         // 内建剧集做成两个选单：选好线路＋集数，按「▶ 播放剧集」就播（m3u8 自己有 CORS，不用开任何东西）
@@ -4812,7 +5188,7 @@
         function mpDelaySync(quiet) {
             var v = MP.audioDelaySec;
             var dsel2 = document.getElementById('mpDelaySel');
-            if (dsel2) { dsel2.value = String(-v); dsel2.style.setProperty('--mpv', (Math.abs(v) / 60 * 50) + '%'); }
+            if (dsel2) { dsel2.value = String(-v); dsel2.style.setProperty('--mpv', (Math.abs(v) / 120 * 50) + '%'); }   // 滑杆填满仍对应 ±120s 的两端
             var dlab = document.getElementById('mpDelayVal');
             if (dlab) {
                 var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 430px)').matches);
@@ -5008,9 +5384,9 @@
                     try { var p = vv.play(); if (p && p.catch) p.catch(function () { }); } catch (e) { }
                 });
             });
-            // 「🎵 音讯偏移」bar（滑杆）：向左＝字幕提前、向右＝字幕延后，范围 ±1 秒 ～ ±1 分钟
+            // 「🎵 音讯偏移」bar（滑杆）：向左＝字幕延后、向右＝字幕提前，范围 ±1 秒 ～ ±2 分钟
             var dsel = document.getElementById('mpDelaySel');
-            function mpDelaySet(v) { MP.audioDelaySec = Math.max(-60, Math.min(60, Math.round(v))); mpDelaySync(false); }
+            function mpDelaySet(v) { MP.audioDelaySec = Math.max(-120, Math.min(120, Math.round(v))); mpDelaySync(false); }
             if (dsel) dsel.addEventListener('input', function () { mpDelaySet(-(parseFloat(this.value) || 0)); });
             var dnA = document.getElementById('mpDelayNudgeA');
             if (dnA) dnA.addEventListener('click', function () { mpDelaySet(MP.audioDelaySec + 1); });
@@ -5032,6 +5408,7 @@
                 if (sf) sf.checked = !!AppState.furiganaEnabled;
                 var sd = document.getElementById('swDict');
                 if (sd) sd.checked = !!AppState.dictEnabled;
+                try { enforceFuriganaMediaGuard(false); } catch (e) { }
               }
               syncSwitches();   // 初始同步一次：大屏時開關已搬進左欄、抽屜不開，也要先反映真實狀態
               function openSettings() { syncSwitches(); drawer.classList.add('open'); backdrop.classList.add('show'); }
@@ -5142,12 +5519,12 @@
             if (pb) pb.addEventListener('click', function () { var f = document.getElementById('mpFile'); if (f) f.click(); });
             var sab = document.getElementById('mpSpeakAllBtn');
             if (sab) sab.addEventListener('click', function () { window.speakFullText(); });
-            // 上次记的音讯偏移沿用（−1 秒 ～ ±1 分钟，负＝提前、正＝延后）
+            // 上次记的音讯偏移沿用（−1 秒 ～ ±2 分钟，负＝提前、正＝延后）
             try {
                 var dvs = localStorage.getItem('xiaoye_media_delay_v1');
                 if (dvs !== null && dvs !== '') {
                     var dv = parseFloat(dvs);
-                    if (dv >= -60 && dv <= 60) MP.audioDelaySec = dv;
+                    if (dv >= -120 && dv <= 120) MP.audioDelaySec = dv;
                     mpDelaySync(true);
                 }
             } catch (e2) { }
@@ -6178,6 +6555,9 @@
           if (sf) sf.checked = AppState.furiganaEnabled;
           if (sd) sd.checked = AppState.dictEnabled;
           if (sb) sb.checked = AppState.bilingualEnabled;
+          // 手機上若字幕＋劇集同時存在，即使工作階段從電腦帶回「注音開」，也要在這裡擋下
+          try { enforceFuriganaMediaGuard(false); } catch (e) { }
+          try { enterMediaLowMemMode(); } catch (e) { }
         }
 
         function syncRestoredFileSlot(num, data) {
@@ -6194,6 +6574,10 @@
 
         function scheduleSessionSave(filesChanged) {
           if (!_sessionReady) return;
+          // 手機版「字幕＋劇集」播放中：完全不寫 IndexedDB。
+          // 2000 行字幕的結構化複製會在播放器緩衝最吃緊時再申請一塊記憶體；
+          // 位置／設定改在停止播放或 pagehide 時一次寫入即可（saveSessionNow 不受此擋）。
+          if (typeof _mediaLowMem !== 'undefined' && _mediaLowMem) return;
           if (filesChanged) _sessionFilesDirty = true;
           _sessionStateDirty = true;
           if (_sessionSaveTimer) return;
@@ -6308,8 +6692,8 @@
           });
         }
 
-        subtitlesContainer.addEventListener('scroll', function () { scheduleSessionSave(false); }, { passive: true });
-        window.addEventListener('scroll', function () { scheduleSessionSave(false); }, { passive: true });
+        subtitlesContainer.addEventListener('scroll', function () { scheduleSessionSave(false); maybeRebuildKuroOnDemand(); }, { passive: true });
+        window.addEventListener('scroll', function () { scheduleSessionSave(false); maybeRebuildKuroOnDemand(); }, { passive: true });
         setTimeout(restoreSavedSession, 0);
 
         // ==================== 按钮与汇出逻辑 ====================
@@ -6349,6 +6733,11 @@
         
         // 新增：平假名注音显示与隐藏切换监听
         document.getElementById('furiganaBtn').addEventListener('click', function() {
+          // 手機版：字幕＋劇集同時存在時不准開注音（開關也已禁用，這裡攔住其他入口如鍵盤／程式點擊）
+          if (!AppState.furiganaEnabled && furiganaBlockedByMedia()) {
+            try { enforceFuriganaMediaGuard(true); } catch (e) { }
+            return;
+          }
           AppState.furiganaEnabled = !AppState.furiganaEnabled; 
           this.textContent = AppState.furiganaEnabled ? '隐藏注音' : '显示注音';
           document.body.classList.toggle('hide-furigana', !AppState.furiganaEnabled);
