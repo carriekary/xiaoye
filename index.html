@@ -8082,7 +8082,7 @@
           // 獨立複習卡（單一 HTML，離線可用；不放任何外部資源）
           function deckTemplate() {
             return `<!doctype html>
-<html lang="zh-Hant">
+<html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -8092,7 +8092,7 @@
 :root{--paper:#faf6ec;--ink:#2b2620;--muted:#8a7d6a;--line:#e4d9c3;--red:#b02430;--gold:#c9a15f;--card:#fffdf7;--soft:#f6efe0}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0}
-body{background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Hiragino Sans","Microsoft JhengHei","Noto Sans TC",sans-serif;line-height:1.6;min-height:100vh;padding:calc(16px + env(safe-area-inset-top,0px)) 14px calc(28px + env(safe-area-inset-bottom,0px))}
+body{background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans","Microsoft YaHei","Noto Sans SC",sans-serif;line-height:1.6;min-height:100vh;padding:calc(16px + env(safe-area-inset-top,0px)) 14px calc(28px + env(safe-area-inset-bottom,0px))}
 .wrap{max-width:720px;margin:0 auto}
 header{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.04em}
@@ -8110,12 +8110,7 @@ button:active{transform:scale(.98)}
 .play{border-color:#e3c9a0;background:#fff8ea;color:#8a5a12;font-weight:600}
 .play.on{background:#fdeccb}
 .speak{background:#f7f3ea;color:#6b5f4e}
-.reveal{margin-top:auto;width:100%;background:var(--red);border-color:var(--red);color:#fff;font-weight:600;padding:12px}
-.rates{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:16px}
-.rates button{padding:12px 6px;font-weight:600}
-.again{background:#fdeceb;border-color:#e8b7b3;color:#a02820}
-.hard{background:#fdf3e0;border-color:#e6cc9a;color:#8a6113}
-.good{background:#e9f4ec;border-color:#b3d6bf;color:#256b43}
+.next{margin-top:auto;width:100%;background:var(--red);border-color:var(--red);color:#fff;font-weight:600;padding:12px}
 .hide{display:none!important}
 .done{text-align:center;padding:34px 16px;justify-content:center;min-height:200px}
 .done h2{margin:0 0 8px;font-size:18px}
@@ -8140,26 +8135,21 @@ li button{flex:none;padding:5px 10px;font-size:12px}
   <section class="card" id="cardBox">
     <div id="q">
       <div class="jp" id="jp"></div>
-      <div class="tools"><button type="button" class="play hide" id="btnPlay"></button><button type="button" class="speak" id="btnSpeak">🔊 朗讀</button></div>
+      <div class="tools"><button type="button" class="play hide" id="btnPlay"></button><button type="button" class="speak" id="btnSpeak">🔊 朗读</button></div>
     </div>
-    <div id="a" class="hide">
+    <div id="a">
       <div class="zh" id="zh"></div>
       <div class="note hide" id="note"></div>
       <div class="meta" id="meta"></div>
     </div>
-    <button type="button" class="reveal" id="btnReveal">顯示答案</button>
-    <div class="rates hide" id="rates">
-      <button type="button" class="again" data-rate="again">忘記</button>
-      <button type="button" class="hard" data-rate="hard">模糊</button>
-      <button type="button" class="good" data-rate="good">記得</button>
-    </div>
+    <button type="button" class="next" id="btnNext">下一句</button>
   </section>
   <section class="card done hide" id="doneBox">
     <h2 id="doneTitle"></h2>
     <p id="doneSub"></p>
-    <button type="button" id="btnAgain">再來一輪</button>
+    <button type="button" id="btnAgain">再看一遍</button>
   </section>
-  <div class="kb">鍵盤：空白＝顯示答案 · 1 忘記 · 2 模糊 · 3 記得</div>
+  <div class="kb">键盘：空格 或 → ＝ 下一句</div>
   <div class="hint" id="hint"></div>
   <details id="allBox"><summary id="allSum"></summary><ol id="allList"></ol></details>
 </div>
@@ -8168,29 +8158,13 @@ li button{flex:none;padding:5px 10px;font-size:12px}
 (function(){
   var D = window.__DECK__ || {};
   var CARDS = Array.isArray(D.cards) ? D.cards : [];
-  var SKEY = 'xiaoye_review_state_v1';
-  var INTERVALS = [0, 1, 2, 4, 7, 15, 30, 60];
-  var memState = null;
-  function loadState(){ try { var r = localStorage.getItem(SKEY); return r ? (JSON.parse(r) || {}) : {}; } catch(e){ return memState || {}; } }
-  function saveState(s){ try { localStorage.setItem(SKEY, JSON.stringify(s)); } catch(e){ memState = s; } }
-  function pad(n){ return (n < 10 ? '0' : '') + n; }
-  function todayStr(d){ d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function addDays(n){ var d = new Date(); d.setDate(d.getDate() + n); return todayStr(d); }
-  var state = loadState();
   var byKey = {};
-  CARDS.forEach(function(c){
-    byKey[c.k] = c;
-    var s = state[c.k];
-    if (!s || typeof s !== 'object') { s = { lv: Math.max(0, Math.min(6, c.lv | 0)), due: c.due || todayStr(), reps: 0 }; state[c.k] = s; }
-    if (typeof s.lv !== 'number') s.lv = 0;
-    if (typeof s.reps !== 'number') s.reps = 0;
-    if (!s.due) s.due = c.due || todayStr();
-  });
+  CARDS.forEach(function(c){ byKey[c.k] = c; });
   var $ = function(id){ return document.getElementById(id); };
-  var eJp = $('jp'), eZh = $('zh'), eNote = $('note'), eMeta = $('meta'), eQ = $('q'), eA = $('a');
-  var btnPlay = $('btnPlay'), btnSpeak = $('btnSpeak'), btnReveal = $('btnReveal'), eRates = $('rates');
+  var eJp = $('jp'), eZh = $('zh'), eNote = $('note'), eMeta = $('meta');
+  var btnPlay = $('btnPlay'), btnSpeak = $('btnSpeak'), btnNext = $('btnNext');
   var cardBox = $('cardBox'), doneBox = $('doneBox'), eBar = $('bar'), eHint = $('hint');
-  var queue = [], pos = 0, revealed = false, doneCount = 0, againCount = 0, totalSession = 0;
+  var queue = [], pos = 0, doneCount = 0, totalSession = 0;
   var current = null, playingKey = '', switching = false;
   var audio = new Audio();
   audio.preload = 'auto';
@@ -8227,54 +8201,31 @@ li button{flex:none;padding:5px 10px;font-size:12px}
       window.speechSynthesis.speak(u);
     } catch(e){}
   }
-  function dueCards(){
-    var t = todayStr();
-    return CARDS.filter(function(c){ var s = state[c.k]; return !s.due || s.due <= t; })
-      .sort(function(a, b){ var sa = state[a.k], sb = state[b.k]; var dc = String(sa.due).localeCompare(String(sb.due)); return dc !== 0 ? dc : (sa.lv - sb.lv); });
-  }
   function startSession(){
-    var due = dueCards();
-    var hint = '';
-    if (!due.length && CARDS.length) {
-      due = CARDS.slice().sort(function(a, b){ return (state[a.k].lv | 0) - (state[b.k].lv | 0); });
-      hint = '今天沒有到期卡片，已改為複習全部（由低階開始）';
-    }
-    queue = due.map(function(c){ return c.k; });
-    pos = 0; doneCount = 0; againCount = 0; totalSession = queue.length;
-    eHint.textContent = hint;
+    queue = CARDS.map(function(c){ return c.k; });
+    pos = 0; doneCount = 0; totalSession = queue.length;
     stopAudio();
-    if (!queue.length) { showDone('這份複習卡是空的'); return; }
+    if (!queue.length) { showDone('这份复习卡是空的'); return; }
     render();
   }
   function render(){
     current = queue[pos] ? byKey[queue[pos]] : null;
-    if (!current) { showDone('🎉 今日複習完成！'); return; }
+    if (!current) { showDone('🎉 这一轮看完了！'); return; }
     cardBox.classList.remove('hide'); doneBox.classList.add('hide');
-    revealed = false;
-    eJp.textContent = current.jp || '（沒有句子文字）';
-    eZh.textContent = current.zh || '（這句沒有中文翻譯）';
+    eJp.textContent = current.jp || '（没有句子文字）';
+    eZh.textContent = current.zh || '（这句没有中文翻译）';
     eZh.style.color = current.zh ? '' : 'var(--muted)';
     if (current.note && current.note.trim()) { eNote.textContent = current.note.trim(); eNote.classList.remove('hide'); }
     else { eNote.textContent = ''; eNote.classList.add('hide'); }
     eMeta.textContent = current.meta || '';
-    if (current.audio) { btnPlay.classList.remove('hide'); btnPlay.setAttribute('data-label', '▶ 原聲' + (current.dur ? ' ' + current.dur + 's' : '')); }
+    if (current.audio) { btnPlay.classList.remove('hide'); btnPlay.setAttribute('data-label', '▶ 原声' + (current.dur ? ' ' + current.dur + 's' : '')); }
     else { btnPlay.classList.add('hide'); }
     setPlayState(playingKey);
-    eA.classList.add('hide'); eRates.classList.add('hide'); btnReveal.classList.remove('hide');
     eBar.style.width = Math.min(99, Math.round(doneCount / Math.max(1, totalSession) * 100)) + '%';
+    eHint.textContent = (pos + 1) + ' / ' + totalSession;
   }
-  function reveal(){
-    if (revealed || !current) return;
-    revealed = true;
-    eA.classList.remove('hide'); eRates.classList.remove('hide'); btnReveal.classList.add('hide');
-  }
-  function grade(g){
-    if (!current || !revealed) return;
-    var c = current, s = state[c.k], today = todayStr();
-    if (g === 'again') { s.lv = 0; s.due = today; s.reps++; queue.push(c.k); againCount++; }
-    else if (g === 'hard') { s.due = addDays(1); s.reps++; }
-    else { s.lv = Math.max(0, Math.min(6, (s.lv | 0) + 1)); s.due = addDays(INTERVALS[s.lv] || 1); s.reps++; }
-    saveState(state);
+  function nextCard(){
+    if (!current) return;
     doneCount++;
     pos++;
     stopAudio();
@@ -8283,11 +8234,10 @@ li button{flex:none;padding:5px 10px;font-size:12px}
   function showDone(title){
     current = null;
     cardBox.classList.add('hide'); doneBox.classList.remove('hide');
-    $('doneTitle').textContent = title || '🎉 今日複習完成！';
-    $('doneSub').textContent = CARDS.length
-      ? ('這一輪複習了 ' + doneCount + ' 次' + (againCount ? '（「忘記」重來 ' + againCount + ' 次）' : '') + '。評級存在這個檔案的瀏覽器裡，下次打開會先出到期的句子。')
-      : '沒有句子';
+    $('doneTitle').textContent = title || '🎉 这一轮看完了！';
+    $('doneSub').textContent = CARDS.length ? ('这一轮看完了 ' + CARDS.length + ' 句。') : '没有句子';
     eBar.style.width = '100%';
+    eHint.textContent = '';
   }
   function renderList(){
     var ol = $('allList');
@@ -8313,19 +8263,15 @@ li button{flex:none;padding:5px 10px;font-size:12px}
       ol.appendChild(li);
     });
   }
-  btnReveal.addEventListener('click', reveal);
-  eRates.addEventListener('click', function(e){ var b = e.target.closest('[data-rate]'); if (b) grade(b.getAttribute('data-rate')); });
+  btnNext.addEventListener('click', nextCard);
   btnPlay.addEventListener('click', function(){ if (current) playCard(current); });
   btnSpeak.addEventListener('click', function(){ if (current) speak(current.jp); });
-  eQ.addEventListener('click', function(e){ if (e.target.closest('button')) return; reveal(); });
   $('btnAgain').addEventListener('click', startSession);
   document.addEventListener('keydown', function(e){
     if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
-    if (e.key === ' ' || e.key === 'Enter') {
+    if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
       if (e.target && e.target.tagName === 'BUTTON') return;
-      if (current && !revealed) { e.preventDefault(); reveal(); }
-    } else if (revealed && (e.key === '1' || e.key === '2' || e.key === '3')) {
-      grade(e.key === '1' ? 'again' : e.key === '2' ? 'hard' : 'good');
+      if (current) { e.preventDefault(); nextCard(); }
     }
   });
   renderList();
