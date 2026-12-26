@@ -1595,26 +1595,26 @@
         <div class="vocab-pdf-card">
             <button class="dict-card-close" type="button" data-vpdf-close title="关闭">×</button>
             <h3>📤 汇出笔记</h3>
-            <div class="vpdf-sect">导出范围 · 复习卡与备份共用</div>
+            <div class="vpdf-sect">选择范围 · 复习卡／备份／还原共用</div>
             <div class="vpdf-scope">
                 <label class="vpdf-radio"><input type="radio" name="vpdfScope" value="all" checked /> 全部笔记（<span id="vpdfAllN">0</span> 条）</label>
                 <label class="vpdf-radio"><input type="radio" name="vpdfScope" value="group" /> 自选分组（来源档）</label>
                 <label class="vpdf-radio"><input type="radio" name="vpdfScope" value="cat" /> 自选分类</label>
             </div>
             <div class="vpdf-pick" id="vpdfPickGroup" hidden>
-                <div class="vpdf-pick-hint">勾选要导出的来源档：</div>
+                <div class="vpdf-pick-hint">勾选要处理的来源档：</div>
                 <div class="vpdf-list" id="vpdfGroupList"></div>
             </div>
             <div class="vpdf-pick" id="vpdfPickCat" hidden>
-                <div class="vpdf-pick-hint">勾选要导出的分类：</div>
+                <div class="vpdf-pick-hint">勾选要处理的分类：</div>
                 <div class="vpdf-list" id="vpdfCatList2"></div>
             </div>
             <div class="vpdf-current" id="vpdfDeckScope">范围：全部笔记</div>
             <div class="vpdf-sect vpdf-sect-gap">选择汇出方式</div>
             <div class="vpdf-actions">
                 <button type="button" class="vpdf-more-btn" id="vpdfDeckBtn">🎧 导出复习卡</button>
-                <button type="button" class="vpdf-more-btn" id="vpdfBackupBtn" data-vpdf-close>💾 备份笔记</button>
-                <button type="button" class="vpdf-more-btn" id="vpdfRestoreBtn" data-vpdf-close>📥 还原备份</button>
+                <button type="button" class="vpdf-more-btn" id="vpdfBackupBtn">💾 备份笔记</button>
+                <button type="button" class="vpdf-more-btn" id="vpdfRestoreBtn">📥 还原备份</button>
             </div>
             <div class="vpdf-foot">
                 <button type="button" class="vpdf-cancel" data-vpdf-close>关闭</button>
@@ -1992,6 +1992,16 @@
             if (rec.kind === 'dz') return (rec.show ? '《' + rec.show + '》' : '剧集') + (rec.line ? ' ' + rec.line : '') + (rec.ep ? ' ' + rec.ep : '');
             return '本机音档' + (rec.name ? '《' + rec.name + '》' : '');
         }
+        // 续听记录里的音讯偏移（负＝字幕提前、正＝字幕延后，范围 ±120 秒）
+        function mrDelayVal(d) {
+            var v = Math.round(Number(d) || 0);
+            if (!isFinite(v)) return 0;
+            return Math.max(-120, Math.min(120, v));
+        }
+        function mrFmtDelay(d) {
+            var v = mrDelayVal(d);
+            return v ? ('音讯偏移 ' + (v < 0 ? '提前 ' + (-v) : '延后 ' + v) + ' 秒') : '';
+        }
         // 只有「剧集（网址）」能在重载后直接续播；本机音档的 blob 已失效，只能请用户重新选同一个档
         function mrSaveNow() {
             try {
@@ -2019,6 +2029,7 @@
                     name: MP.meta.name || '',
                     time: Math.round(t * 10) / 10,
                     dur: (v && v.duration && isFinite(v.duration)) ? Math.round(v.duration) : (sameOld ? (old.dur || 0) : 0),
+                    delay: mrDelayVal(MP.audioDelaySec),   // 这一集／这一档当时用的音讯偏移，续听时一起还原
                     file: (typeof AppState !== 'undefined' && AppState.currentFileName) || ''
                 });
                 _mrLastSave = Date.now();
@@ -2080,7 +2091,8 @@
             var fresh = age >= 0 && age <= MR_MAX_AGE && (an.crash || age <= MR_CLEAN_AGE);
             if (!fresh) { if (age > MR_MAX_AGE) mrClear(); return; }
             var canGo = (rec.kind === 'dz' && !!rec.url);
-            var html = '上次听到 <b>' + escapeHtml(mrMetaText(rec)) + '</b>' + (rec.time > 0 ? ' · ' + mrFmtTime(rec.time) : '') + '（' + escapeHtml(mrWhen(rec.t)) + '）';
+            var delayTxt = mrFmtDelay(rec.delay);
+            var html = '上次听到 <b>' + escapeHtml(mrMetaText(rec)) + '</b>' + (rec.time > 0 ? ' · ' + mrFmtTime(rec.time) : '') + (delayTxt ? ' · ' + escapeHtml(delayTxt) : '') + '（' + escapeHtml(mrWhen(rec.t)) + '）';
             if (an.crash) {
                 html += '<span class="mr-sub">' + (an.bg ? '网页当时在背景被系统回收，重新载入后才回到这里' : '网页刚才没有正常关闭就被系统强制回收（多半是记忆体不足）并重新载入') + (an.last ? '；中断前状态：' + escapeHtml(mrStateName(an.last)) : '') + '</span>';
             } else {
@@ -2102,12 +2114,12 @@
                 try { mrSyncPickers(rec); } catch (e) { }
                 try { openMediaPanel(); } catch (e) { }
                 MP.pendingSeek = Number(rec.time) || 0;
-                loadMediaUrl(rec.url, { meta: { kind: 'dz', show: rec.show || '', line: rec.line || '', ep: rec.ep || '', url: rec.url } });
+                loadMediaUrl(rec.url, { delay: rec.delay, meta: { kind: 'dz', show: rec.show || '', line: rec.line || '', ep: rec.ep || '', url: rec.url } });
             } else if (rec.kind === 'file') {
-                MP.fileResume = { name: rec.name || '', time: Number(rec.time) || 0 };
+                MP.fileResume = { name: rec.name || '', time: Number(rec.time) || 0, delay: mrDelayVal(rec.delay) };
                 var f = document.getElementById('mpFile');
                 if (f) {
-                    showGlobalStatus('请选择上次的音档' + (rec.name ? '《' + rec.name + '》' : '') + '，选好会自动跳回 ' + mrFmtTime(rec.time), 4000);
+                    showGlobalStatus('请选择上次的音档' + (rec.name ? '《' + rec.name + '》' : '') + '，选好会自动跳回 ' + mrFmtTime(rec.time) + (mrFmtDelay(rec.delay) ? '，并恢复' + mrFmtDelay(rec.delay) : ''), 4000);
                     try { f.click(); } catch (e) { }
                 }
             }
@@ -3311,6 +3323,9 @@
           if (!file) return clearFile(num);
           cancelSubtitleParsing();
           AppState.renderEpoch = (AppState.renderEpoch || 0) + 1;   // 换新档案时，旧的渲染流程一律作废
+          // 换了字幕档：旧缓冲里的样本对应的是旧字幕时间轴，不能拿去切新句子的原声。
+          // 只清缓冲与 epoch（音档若还在播，captureStream 连线仍然有效，不用整条拆掉）。
+          try { clipCapReset(); } catch (e) { }
           var selectionEpoch = AppState.renderEpoch;
           function applyParsed(subs) {
             if (selectionEpoch !== (AppState.renderEpoch || 0)) return;
@@ -3738,8 +3753,11 @@
             opt = opt || {};
             stopFullSpeech();
             MP.token++;
-            MP.audioDelaySec = 0; try { mpDelaySync(true); } catch (e) {};   // 新音频：音讯偏移归零，避免影响新内容
+            // 新音讯默认不偏移；「▶ 继续播放」会把上次那一集／那一档的音讯偏移（opt.delay）一起带回来。
+            // 必须在这里套用：续听的 pendingSeek 是 canplay 后才跳，媒体时间轴与字幕对时要先有正确的偏移。
+            MP.audioDelaySec = mrDelayVal(opt.delay);
             medErr(''); showFix(''); medStatus('');
+            try { mpDelaySync(MP.audioDelaySec === 0); } catch (e) {}   // 有偏移就显示提示并写回沿用键；0 则静默
             MP.proxyTried = false; MP.pageUrl = opt.pageUrl || '';
             if (!url) { medErr('没给音讯。'); return; }
             if (ytVideoId(url)) { ytUnsupported(url); return; }
@@ -3790,6 +3808,26 @@
             }
         }
         function clipCapReset() { ClipCap.epoch++; ClipCap.write = 0; ClipCap.marks.length = 0; }
+        // 換字幕／換音檔時，releaseMediaElement() 會 removeAttribute('src') + load()，
+        // 這會讓 captureStream() 拿到的 MediaStreamTrack 結束（readyState 不再是 live）。
+        // AudioContext 仍連著那條死軌道 → onaudioprocess 不再有新樣本，clipCapCut 永遠回 silent/empty，
+        // 而 clipCapEnsure() 看到 ClipCap.ctx 還在就直接 return true，於是要刷新網頁才會重新 captureStream()。
+        // 所以媒體會話被拆掉時必須連採集鏈一起拆，讓下一次 playing 重新接上。
+        function clipCapTeardown() {
+            try { if (ClipCap.proc) { ClipCap.proc.onaudioprocess = null; ClipCap.proc.disconnect(); } } catch (e) { }
+            try { if (ClipCap.srcNode) ClipCap.srcNode.disconnect(); } catch (e) { }
+            try { if (ClipCap.gain) ClipCap.gain.disconnect(); } catch (e) { }
+            try { if (ClipCap.ctx && ClipCap.ctx.state !== 'closed') { var pr = ClipCap.ctx.close(); if (pr && pr.catch) pr.catch(function () { }); } } catch (e) { }
+            ClipCap.ctx = null; ClipCap.stream = null; ClipCap.proc = null;
+            ClipCap.gain = null; ClipCap.srcNode = null; ClipCap.ring = null;
+            clipCapReset();
+        }
+        function clipCapStreamAlive() {
+            var s = ClipCap.stream;
+            if (!s || !s.getAudioTracks) return false;
+            var tr = s.getAudioTracks();
+            return !!(tr.length && tr[0].readyState === 'live');
+        }
         function clipCapOnAudio(e) {
             var v = medEl(); if (!v || !ClipCap.ring) return;
             // 暫停／緩衝／跳轉中不寫入：避免把靜音或跳轉前的段落混進同一句
@@ -3803,12 +3841,16 @@
         }
         function clipCapEnsure() {
             if (!ClipCap.supported) return false;
-            if (ClipCap.ctx) return true;
             var v = medEl(); if (!v) return false;
+            // 還沒有媒體來源時別急著 captureStream()：會拿到 0 條音軌，反而把 supported 永久關掉
+            if (!v.src || v.readyState < 2) return false;
+            // 換過來源後舊軌道已死：整套拆掉重建，別讓 ctx 一直連著死軌道
+            if (ClipCap.ctx && !clipCapStreamAlive()) clipCapTeardown();
+            if (ClipCap.ctx) return true;
             try {
                 if (!ClipCap.stream) {
                     ClipCap.stream = v.captureStream();
-                    if (!ClipCap.stream || !ClipCap.stream.getAudioTracks || !ClipCap.stream.getAudioTracks().length) { ClipCap.supported = false; return false; }
+                    if (!clipCapStreamAlive()) { ClipCap.stream = null; return false; }   // 這次沒拿到音軌，下次 playing 再試
                 }
                 var AC = window.AudioContext || window.webkitAudioContext;
                 if (!AC) { ClipCap.supported = false; return false; }
@@ -3826,7 +3868,8 @@
             } catch (e) {
                 try { if (ClipCap.proc) { ClipCap.proc.onaudioprocess = null; ClipCap.proc.disconnect(); } } catch (e2) { }
                 ClipCap.ctx = null; ClipCap.proc = null; ClipCap.gain = null; ClipCap.ring = null;
-                ClipCap.supported = false;
+                ClipCap.stream = null; ClipCap.srcNode = null;
+                // 不把 supported 永久關掉：換來源後的下一次 playing 還能再試一次
                 return false;
             }
         }
@@ -3835,6 +3878,7 @@
             if (IS_IOS) return 'iPhone 的系統播放器不給網頁擷取原聲';
             if (!ClipCap.supported) return '這個瀏覽器不支援擷取播放中的聲音';
             if (!ClipCap.ctx) return '還沒收到播放中的聲音（要先按播放，讓聲音跑起來）';
+            if (!clipCapStreamAlive()) return '換過來源後收音連線已中斷，重新播放一次就會自動接上';
             if (ClipCap.ctx.state !== 'running') return '瀏覽器把收音暫停了（切回前景、點一下頁面再試）';
             return '';
         }
@@ -3902,7 +3946,15 @@
                 if (!clipCapEnsure()) return;
                 if (ClipCap.ctx && ClipCap.ctx.state === 'suspended') { try { var pr = ClipCap.ctx.resume(); if (pr && pr.catch) pr.catch(function () { }); } catch (e) { } }
             });
-            ['seeking', 'emptied', 'loadstart'].forEach(function (ev) { v.addEventListener(ev, clipCapReset); });
+            // 跳轉只清緩衝（採集鏈還活著）；emptied/loadstart 代表媒體會話被拆掉或換了來源，
+            // 連 captureStream 的舊軌道也一併拆，下一次 playing 才會重新接上（不用刷新網頁）。
+            v.addEventListener('seeking', clipCapReset);
+            ['emptied', 'loadstart'].forEach(function (ev) {
+                v.addEventListener(ev, function () {
+                    if (ClipCap.ctx || ClipCap.stream) clipCapTeardown();
+                    else clipCapReset();
+                });
+            });
         })();
         // 這一句在音訊裡的位置（字幕時間 + 音訊偏移；沒有結束時間就給 3 秒）
         function favSubInfo(index) {
@@ -4063,6 +4115,9 @@
         var _cwList = null, _cwIdx = -1, _cwEpoch = -1, _cwLastT = -1, _cwAt = 0, _cwSkip = {};
         function clipWatchTick(t) {
             if (!ClipCap.supported) return;
+            // 音檔播完／來源被拆都可能讓 captureStream 軌道結束，而 playing 不一定再來一次。
+            // ctx 還在但軌道已死時讓 clipCapEnsure 自愈重建（live 時它只是直接 return，成本為零）。
+            try { if (ClipCap.ctx && !clipCapStreamAlive()) clipCapEnsure(); } catch (e) { }
             var list = AppState.processedSubtitles;
             if (!list || !list.length) return;
             var v = medEl(); if (!v || !v.src || v.paused || v.ended || v.seeking) return;
@@ -5981,8 +6036,10 @@
                 var blobUrl = URL.createObjectURL(f);
                 // 續聽（本機檔）：重載後重新選了同一個檔 → 自動跳回上次中斷的秒數
                 var _fr = MP.fileResume; MP.fileResume = null;
-                if (_fr && _fr.name === f.name && _fr.time > 0) MP.pendingSeek = _fr.time;
-                loadMediaUrl(blobUrl, { meta: { kind: 'file', name: f.name } });   // tryDirect 會先釋放上一個本機檔的 blob URL
+                var _same = !!(_fr && _fr.name === f.name);
+                if (_same && _fr.time > 0) MP.pendingSeek = _fr.time;
+                // 只有重选同一个档才套用旧偏移，避免选错档却沿用别的档的对齐值
+                loadMediaUrl(blobUrl, { delay: _same ? _fr.delay : 0, meta: { kind: 'file', name: f.name } });   // tryDirect 會先釋放上一個本機檔的 blob URL
                 MP._blobUrl = blobUrl;   // 記住這顆，下次換檔時釋放，避免音檔 blob 一路累積把 iPhone 記憶體擠爆
                 medErr('已載入本機檔：' + f.name);
                 // 真的在播才收面板（還沒播就留著，使用者才看得到 ▶ 與狀態）
@@ -7581,6 +7638,59 @@
           if (e.persisted && isMobileView() && AppState.furiganaEnabled && !isAudioPlaying()) scheduleKuroRebuildMobile();
         });
 
+        // ============ 关网页前的确认（找回旧版「確定離開？」提醒，仅电脑版） ============
+        // 旧版笔记只存在内存，关分页就没了，所以有 beforeunload「有未匯出的筆記，確定離開？」。
+        // 现在写笔记会自动落盘，但用户仍希望关／刷新网页前有一道拦截，避免误关、误删网页。
+        // 两条约束：① 只在桌面视口挂监听器——手机端要保留 bfcache 资格（12/24 的减载优化），
+        //   有 beforeunload 监听器的页面在 Chrome/Safari 通常不进 bfcache；
+        // ② 不是每次关分页都弹：刚备份完不弹、笔记数没长且未超 7 天不弹，避免变成纯打扰。
+        var BH_KEY = 'xiaoye_last_backup_hint_v1';
+        var _bhGuardOn = false;
+        function bhNoteCount() {
+          try {
+            var n = 0;
+            Object.keys(vocabMap).forEach(function (k) {
+              var en = vocabMap[k];
+              if (en && (en.note || en.fav || en.clip)) n++;
+            });
+            return n;
+          } catch (e) { return 0; }
+        }
+        function bhLastBackup() {
+          try { return JSON.parse(localStorage.getItem(BH_KEY) || '{}') || {}; } catch (e) { return {}; }
+        }
+        function bhMarkBackup() {
+          try { localStorage.setItem(BH_KEY, JSON.stringify({ at: Date.now(), count: bhNoteCount() })); } catch (e) { }
+        }
+        function bhNeedWarn() {
+          var n = bhNoteCount();
+          if (!n) return false;                       // 没有笔记资料，不打扰
+          var b = bhLastBackup();
+          if (!b.at) return true;                    // 从没备份过
+          var days = (Date.now() - Number(b.at)) / 864e5;
+          if (n > (Number(b.count) || 0)) return days >= 1;  // 有新增笔记：距上次备份满 1 天才提醒
+          return days >= 7;                         // 没新增：每 7 天提醒一次
+        }
+        function bhWarn(e) {
+          if (!bhNeedWarn()) return;
+          try { e.preventDefault(); } catch (err) { }
+          e.returnValue = '有未备份的笔记，确定离开网页？';
+          return e.returnValue;
+        }
+        function bhSyncGuard() {
+          var want = !isMobileView();
+          if (want && !_bhGuardOn) { window.addEventListener('beforeunload', bhWarn); _bhGuardOn = true; }
+          else if (!want && _bhGuardOn) { window.removeEventListener('beforeunload', bhWarn); _bhGuardOn = false; }
+        }
+        bhSyncGuard();
+        window.addEventListener('resize', bhSyncGuard);
+        // 验证钩子（只读状态 / 手动标记，不参与业务逻辑）
+        window.__bhGuard = {
+          needWarn: bhNeedWarn, markBackup: bhMarkBackup, syncGuard: bhSyncGuard, warnFn: bhWarn,
+          noteCount: bhNoteCount, lastBackup: bhLastBackup,
+          isOn: function () { return _bhGuardOn; }, key: BH_KEY
+        };
+
         // 頂部下拉菜單／抽屜「汇出档案」已移除；左欄「导出」折叠的兩顆 PDF 轉發到隱藏觸發鈕，複習卡／備份在「汇出笔记」弹窗
 
         // ==================== 點擊字幕詞 → 修正讀音 UI ====================
@@ -8087,30 +8197,44 @@
             }, 30000);
           }
 
-          // 「汇出笔记」弹窗的导出范围：复习卡与备份共用同一组 radio／勾选清单
+          // 「汇出笔记」弹窗的范围：复习卡／备份／还原共用同一组 radio／勾选清单
           function vpdfScopeNow() {
             var m = document.getElementById('vocabPdfModal');
             return ((m && m.querySelector('input[name="vpdfScope"]:checked')) || {}).value || 'all';
           }
-          function vpdfScopeEntries(pool, label) {
-            var sc = vpdfScopeNow();
+          // 范围快照：还原要等选完档案才执行，那时弹窗已关，所以点按钮当下先存起来
+          function vpdfScopeSnapshot() {
+            var gl = document.getElementById('vpdfGroupList'), cl = document.getElementById('vpdfCatList2');
+            return {
+              sc: vpdfScopeNow(),
+              files: gl ? Array.prototype.slice.call(gl.querySelectorAll('input:checked')).map(function (c) { return c.value; }) : [],
+              cats: cl ? Array.prototype.slice.call(cl.querySelectorAll('input:checked')).map(function (c) { return c.value; }) : []
+            };
+          }
+          // 纯过滤：只按条目的 sourceFile／category 比对，不弹提示、不排序（导出与还原都能用）
+          function vpdfScopeFilter(pool, snap) {
+            var s = snap || vpdfScopeSnapshot();
+            if (s.sc === 'group') return pool.filter(function (en) { return s.files.indexOf(en.sourceFile || '未知文件') >= 0; });
+            if (s.sc === 'cat') return pool.filter(function (en) { return s.cats.indexOf(en.category || '') >= 0; });
+            return pool.slice();
+          }
+          function vpdfScopeEntries(pool, label, snap) {
+            var s = snap || vpdfScopeSnapshot();
             var entries;
-            if (sc === 'group') {
-              var gl = document.getElementById('vpdfGroupList');
-              var files = gl ? Array.prototype.slice.call(gl.querySelectorAll('input:checked')).map(function (c) { return c.value; }) : [];
-              if (!files.length) { alert('请勾选至少一个来源档'); return null; }
-              entries = pool.filter(function (en) { return files.indexOf(en.sourceFile || '未知文件') >= 0; });
-            } else if (sc === 'cat') {
-              var cl = document.getElementById('vpdfCatList2');
-              var cats = cl ? Array.prototype.slice.call(cl.querySelectorAll('input:checked')).map(function (c) { return c.value; }) : [];
-              if (!cats.length) { alert('请勾选至少一个分类'); return null; }
-              entries = pool.filter(function (en) { return cats.indexOf(en.category || '') >= 0; });
+            if (s.sc === 'group') {
+              if (!s.files.length) { alert('请勾选至少一个来源档'); return null; }
+              entries = vpdfScopeFilter(pool, s);
+            } else if (s.sc === 'cat') {
+              if (!s.cats.length) { alert('请勾选至少一个分类'); return null; }
+              entries = vpdfScopeFilter(pool, s);
             } else entries = pool.slice();
             if (!entries.length) { alert('这个范围内没有可导出的' + label); return null; }
             entries.sort(function (a, b) { return String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')); });
-            return { entries: entries, sc: sc };
+            return { entries: entries, sc: s.sc };
           }
           window.__vpdfScopeEntries = vpdfScopeEntries;
+          window.__vpdfScopeSnapshot = vpdfScopeSnapshot;
+          window.__vpdfScopeFilter = vpdfScopeFilter;
           window.__vpdfScopeLabel = function (sc) { return sc === 'group' ? '自选分组' : (sc === 'cat' ? '自选分类' : '全部笔记'); };
 
           // 逐條讀出收藏句的原聲（IndexedDB clips）→ data URL（不一次全部塞進記憶體）
@@ -8541,12 +8665,14 @@ button:disabled{opacity:.4;cursor:default;transform:none}
             return copy;
           }
 
-          // 備份：全部詞彙／筆記條目（不只收藏）＋對應的原聲
-          function collectBackup() {
-            var keys = Object.keys(vocabMap);
-            var vocab = [];
-            keys.forEach(function (k) { if (vocabMap[k]) vocab.push(copyEntry(vocabMap[k])); });
-            var clipKeys = keys.filter(function (k) { return vocabMap[k] && vocabMap[k].clip; });
+          // 備份：傳入範圍內的詞彙／筆記條目（不傳＝全部）＋對應的原聲
+          function collectBackup(list) {
+            var items = (Array.isArray(list) ? list : Object.keys(vocabMap).map(function (k) { return vocabMap[k]; }))
+              .filter(function (en) { return en && en.key; });
+            var byKey = {};
+            items.forEach(function (en) { byKey[en.key] = en; });
+            var vocab = items.map(copyEntry);
+            var clipKeys = items.filter(function (en) { return en.clip; }).map(function (en) { return en.key; });
             return Promise.all(clipKeys.map(function (k) {
               return clipGet(k).then(function (r) { return r && r.blob ? r : null; }).catch(function () { return null; });
             })).then(function (recs) {
@@ -8555,7 +8681,7 @@ button:disabled{opacity:.4;cursor:default;transform:none}
                 (function (k, r) {
                   if (!r || !r.blob) return;
                   jobs.push(blobToDataURL(r.blob).then(function (url) {
-                    clips[k] = { dur: Number(r.dur || (vocabMap[k] && vocabMap[k].clip && vocabMap[k].clip.dur) || 0), mime: r.mime || 'audio/wav', sentence: r.sentence || '', createdAt: r.createdAt || '', data: url };
+                    clips[k] = { dur: Number(r.dur || (byKey[k] && byKey[k].clip && byKey[k].clip.dur) || 0), mime: r.mime || 'audio/wav', sentence: r.sentence || '', createdAt: r.createdAt || '', data: url };
                   }).catch(function () { }));
                 })(clipKeys[i], recs[i]);
               }
@@ -8565,28 +8691,39 @@ button:disabled{opacity:.4;cursor:default;transform:none}
             });
           }
 
-          function exportBackup() {
+          // entries／sc 由「汇出笔记」弹窗的范围传入；不传则维持原行为（全部笔记）
+          function exportBackup(entries, sc) {
             if (_exportBusy) return;
+            var scopeLabel = window.__vpdfScopeLabel ? window.__vpdfScopeLabel(sc) : '全部笔记';
             _exportBusy = true;
-            showGlobalStatus('正在整理备份…', 8000);
-            collectBackup().then(function (b) {
-              var payload = { app: 'xiaoye-subtitle-reader', kind: BACKUP_KIND, schemaVersion: BACKUP_VER, exportedAt: new Date().toISOString(), vocab: b.vocab, clips: b.clips };
+            showGlobalStatus('正在整理备份（' + scopeLabel + '）…', 8000);
+            collectBackup(Array.isArray(entries) ? entries : null).then(function (b) {
+              var payload = { app: 'xiaoye-subtitle-reader', kind: BACKUP_KIND, schemaVersion: BACKUP_VER,
+                exportedAt: new Date().toISOString(), scope: sc || 'all', scopeLabel: scopeLabel,
+                vocab: b.vocab, clips: b.clips };
               var blob = new Blob([JSON.stringify(payload)], { type: 'application/json;charset=utf-8' });
               downloadBlob(blob, 'xiaoye-backup-' + stamp() + '.json');
-              showGlobalStatus('💾 备份已导出：' + b.vocab.length + ' 条笔记、' + b.clipCount + ' 段原声，文件约 ' + fmtBytes(blob.size), 3800);
+              showGlobalStatus('💾 备份已导出：' + b.vocab.length + ' 条笔记（' + scopeLabel + '）、' + b.clipCount + ' 段原声，文件约 ' + fmtBytes(blob.size), 3800);
+              try { bhMarkBackup(); } catch (e) { }   // 记下「刚备份过」，关网页确认当天不再打扰
+              return { vocab: b.vocab.length, clips: b.clipCount, scope: sc || 'all', bytes: blob.size };
             }, function (e) {
               showGlobalStatus('备份失败：' + (e && e.message ? e.message : e), 3200);
             }).then(function () { _exportBusy = false; });
           }
 
-          // 還原備份：合併（新增缺少的條目；同一條目以 updatedAt 較新的為準，不覆蓋較新的），原聲按 key 寫回 IndexedDB
-          function importBackupText(text) {
+          // 還原備份：只還原 snap 指定範圍內的條目（不傳＝全部）＋範圍內的原聲；
+          // 合併規則不變（新增缺少的；同一條目以 updatedAt 較新的為準，不覆蓋較新的）
+          function importBackupText(text, snap) {
             var data;
             try { data = JSON.parse(text); } catch (e) { throw new Error('不是有效的 JSON 文件'); }
             if (!data || data.kind !== BACKUP_KIND || !Array.isArray(data.vocab)) throw new Error('这不是小叶的备份文件（缺少 kind/vocab）');
+            var s = snap || vpdfScopeSnapshot();
+            var scopeLabel = window.__vpdfScopeLabel ? window.__vpdfScopeLabel(s.sc) : '全部笔记';
+            var picked = vpdfScopeFilter(data.vocab.filter(function (en) { return en && typeof en.key === 'string' && en.key; }), s);
+            if (!picked.length) throw new Error('这份备份里没有「' + scopeLabel + '」范围内的笔记，请改选其他范围');
+            var allow = {}; picked.forEach(function (en) { allow[en.key] = 1; });
             var added = 0, updated = 0, kept = 0;
-            data.vocab.forEach(function (en) {
-              if (!en || typeof en.key !== 'string' || !en.key) return;
+            picked.forEach(function (en) {
               var cur = vocabMap[en.key];
               if (!cur) { vocabMap[en.key] = en; added++; return; }
               if (String(en.updatedAt || '') > String(cur.updatedAt || '')) { vocabMap[en.key] = en; updated++; }
@@ -8595,6 +8732,7 @@ button:disabled{opacity:.4;cursor:default;transform:none}
             var clipsIn = (data.clips && typeof data.clips === 'object') ? data.clips : {};
             var jobs = [], clipQueued = 0;
             Object.keys(clipsIn).forEach(function (k) {
+              if (!allow[k]) return;
               var c = clipsIn[k]; var target = vocabMap[k];
               if (!c || typeof c.data !== 'string' || !target || !target.clip) return;
               var m = /^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,(.*)$/.exec(c.data);
@@ -8616,29 +8754,56 @@ button:disabled{opacity:.4;cursor:default;transform:none}
               try { updateNoteCount(); } catch (e) { }
               try { if (window.__vocabPage) window.__vocabPage.refreshCounts(); } catch (e) { }
               try { reconcileClipMeta(); } catch (e) { }
-              return '📥 已还原备份：笔记新增 ' + added + ' 条、更新 ' + updated + ' 条、保留较新的 ' + kept + ' 条；原声还原 ' + clipOk + '/' + clipQueued + ' 段';
+              return '📥 已还原备份（' + scopeLabel + '）：笔记新增 ' + added + ' 条、更新 ' + updated + ' 条、保留较新的 ' + kept + ' 条；原声还原 ' + clipOk + '/' + clipQueued + ' 段';
             });
           }
 
           function on(el, ev, fn) { if (el) el.addEventListener(ev, fn); }
-          // 三颗功能统一由「笔记 → 汇出笔记」弹窗触发（抽屉「汇出档案」已收掉；左栏「导出」只放讲义 PDF）
+          // 三颗功能统一由「笔记 → 汇出笔记」弹窗触发，并共用同一组「选择范围」（抽屉「汇出档案」已收掉；左栏「导出」只放讲义 PDF）
           var fi = document.getElementById('backupFileInput');
+          var _restoreSnap = null;
           function pickBackup() { if (fi) { try { fi.value = ''; } catch (e) { } fi.click(); } }
-          // 复习卡：按弹窗共用的「导出范围」筛选收藏句後再打包；校验不过时保留弹窗让用户改选
+          function vpdfCloseModal() { var m = document.getElementById('vocabPdfModal'); if (m) m.hidden = true; }
+          function bookEntries() { return Object.keys(vocabMap).map(function (k) { return vocabMap[k]; }).filter(Boolean); }
+          // 取当下范围并校验；失败时保留弹窗让用户改选（三颗按钮共用同一组 radio／清单）
+          function vpdfPicked(pool, what, label) {
+            var snap = vpdfScopeSnapshot();
+            if (snap.sc === 'group' && !snap.files.length) { alert('请勾选至少一个来源档'); return null; }
+            if (snap.sc === 'cat' && !snap.cats.length) { alert('请勾选至少一个分类'); return null; }
+            var list = vpdfScopeFilter(pool, snap);
+            if (!list.length) { alert('这个范围内没有可' + what + '的' + label); return null; }
+            return { entries: list, snap: snap, sc: snap.sc };
+          }
+          // 复习卡：范围内收藏句
           on(document.getElementById('vpdfDeckBtn'), 'click', function () {
-            var g = vpdfScopeEntries(favEntries(), '收藏句');
+            var g = vpdfPicked(favEntries(), '导出', '收藏句');
             if (!g) return;
-            var m = document.getElementById('vocabPdfModal'); if (m) m.hidden = true;
+            vpdfCloseModal();
             exportReviewDeck(g.entries, g.sc);
           });
-          on(document.getElementById('vpdfBackupBtn'), 'click', exportBackup);
-          on(document.getElementById('vpdfRestoreBtn'), 'click', pickBackup);
+          // 备份笔记：范围内笔记＋对应原声
+          on(document.getElementById('vpdfBackupBtn'), 'click', function () {
+            var g = vpdfPicked(bookEntries(), '备份', '笔记');
+            if (!g) return;
+            vpdfCloseModal();
+            exportBackup(g.entries, g.sc);
+          });
+          // 还原备份：先存范围快照（选档案是异步的，弹窗会先关），再挑档案
+          on(document.getElementById('vpdfRestoreBtn'), 'click', function () {
+            var snap = vpdfScopeSnapshot();
+            if (snap.sc === 'group' && !snap.files.length) { alert('请勾选至少一个来源档'); return; }
+            if (snap.sc === 'cat' && !snap.cats.length) { alert('请勾选至少一个分类'); return; }
+            _restoreSnap = snap;
+            vpdfCloseModal();
+            pickBackup();
+          });
           on(fi, 'change', function () {
             var f = fi.files && fi.files[0]; if (!f) return;
+            var snap = _restoreSnap; _restoreSnap = null;
             var fr = new FileReader();
             fr.onload = function () {
               try {
-                Promise.resolve(importBackupText(String(fr.result || ''))).then(function (msg) {
+                Promise.resolve(importBackupText(String(fr.result || ''), snap)).then(function (msg) {
                   showGlobalStatus(msg, 4600);
                 }, function (e) {
                   showGlobalStatus('还原失败：' + (e && e.message ? e.message : e), 4000);
@@ -9289,7 +9454,7 @@ button:disabled{opacity:.4;cursor:default;transform:none}
             window.__vocabPage = { open: open, close: close, openFull: openFull, refreshCounts: refreshCounts, current: function () { return cur; } };
           })();
 
-          // ============ 「汇出笔记」弹窗：导出范围（复习卡／备份共用） ============
+          // ============ 「汇出笔记」弹窗：选择范围（复习卡／备份／还原共用） ============
           var pdfModal = document.getElementById('vocabPdfModal');
           var pickGroup = document.getElementById('vpdfPickGroup');
           var pickCat = document.getElementById('vpdfPickCat');
@@ -9315,7 +9480,7 @@ button:disabled{opacity:.4;cursor:default;transform:none}
             pdfModal.hidden = false;
             vpdfSyncDeckScope();
           }
-          // 让复习卡按钮旁的范围提示跟着 radio／勾选即时更新
+          // 范围提示跟着 radio／勾选即时更新（三种汇出方式共用）
           function vpdfSyncDeckScope() {
             var el = document.getElementById('vpdfDeckScope'); if (!el) return;
             var sc = (pdfModal.querySelector('input[name="vpdfScope"]:checked') || {}).value || 'all';
